@@ -1,8 +1,17 @@
 __pycache__/
 *.pyc
 .DS_Store
-# Git 卫生:原始导出与大数据不入库
 *.parquet
 prices/
 real_runs/
 sources/
+.pytest_cache/
+.coverage
+.env
+.venv/
+*.egg-info/
+cache/
+runs/
+output/
+.smoke/
+examples/smoke_data/
