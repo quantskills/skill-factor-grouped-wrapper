@@ -1,9 +1,25 @@
+import re
+import tomllib
 from pathlib import Path
 
 import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _dependency_names() -> tuple[set[str], set[str]]:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project_dependencies = {
+        re.match(r"^[A-Za-z0-9_.-]+", requirement).group(0).lower().replace("_", "-")
+        for requirement in pyproject["project"]["dependencies"]
+    }
+    requirements = {
+        re.match(r"^[A-Za-z0-9_.-]+", line).group(0).lower().replace("_", "-")
+        for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    return project_dependencies, requirements
 
 
 def _skill_frontmatter() -> dict:
@@ -72,6 +88,12 @@ def test_documented_repository_contract_files_exist() -> None:
     ]
     missing = [name for name in expected if not (ROOT / name).is_file()]
     assert not missing
+
+
+def test_lightgbm_sklearn_dependency_is_closed_in_canonical_manifests() -> None:
+    project_dependencies, requirements = _dependency_names()
+    assert "scikit-learn" in project_dependencies
+    assert "scikit-learn" in requirements
 
 
 def test_community_manifest_declares_status_platforms_and_license() -> None:
