@@ -15,7 +15,7 @@ def _skill_frontmatter() -> dict:
 
 def test_skill_frontmatter_and_openai_metadata_are_current() -> None:
     metadata = _skill_frontmatter()
-    assert set(metadata) == {"name", "description", "license", "metadata", "quantSkills"}
+    assert set(metadata) == {"name", "description", "license", "supported-runtimes", "metadata", "quantSkills"}
     assert metadata["name"] == "factor-grouped-wrapper"
     description = metadata["description"]
     assert "Pearson IC" in description
@@ -24,7 +24,7 @@ def test_skill_frontmatter_and_openai_metadata_are_current() -> None:
 
     registry = metadata["quantSkills"]
     assert registry["project_type"] == "skill"
-    assert registry["category"] == "factor"
+    assert registry["catalog"]["subcategory"] == "02.factor-selection"
     assert registry["status"] == "active"
     assert registry["validation_level"] == "runnable"
     assert registry["maintainer_type"] == "community"
@@ -32,9 +32,11 @@ def test_skill_frontmatter_and_openai_metadata_are_current() -> None:
         "codex",
         "claude-code",
         "cursor",
-        "openclaw",
+        "openclaw", "hermes",
     }
     assert registry["requires"] == ["skill-factor-backtest"]
+    assert registry["schema_version"] == "2.1.0"
+    assert registry["interface"]["outputs"][0]["profile"] == "factor-panel"
 
     interface = yaml.safe_load((ROOT / "agents" / "openai.yaml").read_text(encoding="utf-8"))[
         "interface"

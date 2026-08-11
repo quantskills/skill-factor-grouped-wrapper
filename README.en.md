@@ -141,6 +141,10 @@ See [Algorithm](references/algorithm.md) for exact grouping, ranking, and OOS-se
 - `frozen_selection.json`: original A, Backward A*, and Forward final snapshots that are available in the run.
 - `oos_comparison.json`: OOS snapshot backtests and adjacent-stage metric deltas.
 
+### DAG contract export
+
+Run `export-dag` only for a completed real OOS snapshot. It consumes `factor-panel@1.0.0` and `market-bar@1.0.0`, emits `factor-panel@1.0.0`, `evaluation-result@1.0.0`, and `report-artifact@1.0.0`, and never emits `ranked-factor-set`. The export rejects invalid prediction data, non-bijective ticker mappings, ambiguous market dates, and bad hashes or evidence references.
+
 Combined mode normally invokes FactorBacktest three times; Backward-only or Forward-only mode invokes it twice. Stage snapshots remain distinct even when two factor lists happen to be equal.
 
 See [Output Contract](references/output_contract.md) for field-level schemas and [FactorBacktest Integration](references/factor-backtest-integration.md) for invocation and metric parsing.

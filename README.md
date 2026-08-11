@@ -155,6 +155,10 @@ Backward 在每轮评估所有 `current - group`，只接受主指标提升至�
 - `frozen_selection.json`：冻结的原始 A、Backward A*、Forward final 快照。
 - `oos_comparison.json`：所有冻结快照的 OOS 回测结果和相邻阶段指标差值。
 
+### DAG 契约导出
+
+对已完成的真实 OOS 快照运行 `export-dag`，输入 `factor-panel@1.0.0` 与 `market-bar@1.0.0`，输出 `factor-panel@1.0.0`、`evaluation-result@1.0.0` 和 `report-artifact@1.0.0`。导出严格校验 `predictions.parquet`、ticker 到 `instrument_id` 的双射、同日市场记录、哈希和证据引用；不输出 `ranked-factor-set`。
+
 组合模式通常产生三个 FactorBacktest 调用；Backward-only 或 Forward-only 产生两个。即使两个阶段的因子列表相同，它们仍作为不同阶段快照分别记录。
 
 字段级定义见 [输出契约](references/output_contract.md)，FactorBacktest 参数和指标解析见 [回测集成说明](references/factor-backtest-integration.md)。
