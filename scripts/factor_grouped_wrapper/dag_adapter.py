@@ -51,18 +51,45 @@ def _descriptor(evaluation: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _panel_mapping(panel: dict[str, Any]) -> dict[str, str]:
+    native = panel.get("payload", {}).get("native", {})
+    _require(native.get("frequency", "1d") == "1d", "factor-panel frequency must be 1d")
+    mapping = native.get("ticker_to_instrument_id")
+    _require(isinstance(mapping, dict) and mapping, "factor-panel native ticker_to_instrument_id is required")
+    _require(len(mapping) == len(set(mapping.values())) and all(isinstance(k, str) and isinstance(v, str) and v for k, v in mapping.items()), "ticker mapping must be one-to-one")
+    return mapping
+
+
+def _panel_record_keys(panel: dict[str, Any]) -> set[tuple[object, object, object]]:
+    keys = {(row.get("instrument_id"), row.get("timestamp"), row.get("factor_id")) for row in panel.get("payload", {}).get("records", [])}
+    _require(len(keys) == len(panel.get("payload", {}).get("records", [])), "factor-panel record set has duplicate keys")
+    return keys
+
+
 def build_snapshot_envelopes(
     *, factor_panel: Path, market_bar: Path, run_dir: Path, snapshot: str, output_dir: Path,
     factor_panel_ref: str, market_bar_ref: str, factor_panel_sha256: str | None = None,
     market_bar_sha256: str | None = None,
+    external_factor_panel: Path | None = None, external_factor_panel_ref: str | None = None,
+    external_factor_panel_sha256: str | None = None,
 ) -> dict[str, Path]:
     panel, panel_source = _source(factor_panel, factor_panel_ref, factor_panel_sha256)
     bars, bars_source = _source(market_bar, market_bar_ref, market_bar_sha256)
     _contract(panel, "factor-panel"); _contract(bars, "market-bar")
-    _require(panel.get("payload", {}).get("native", {}).get("frequency", "1d") == "1d", "factor-panel frequency must be 1d")
-    mapping = panel.get("payload", {}).get("native", {}).get("ticker_to_instrument_id")
-    _require(isinstance(mapping, dict) and mapping, "factor-panel native ticker_to_instrument_id is required")
-    _require(len(mapping) == len(set(mapping.values())) and all(isinstance(k, str) and isinstance(v, str) and v for k, v in mapping.items()), "ticker mapping must be one-to-one")
+    mapping = _panel_mapping(panel); panel_records = _panel_record_keys(panel)
+    sources = [{"profile": "factor-panel", "version": "1.0.0", **panel_source}]
+    if external_factor_panel is not None:
+        _require(external_factor_panel_ref is not None, "external factor-panel ref is required")
+        external, external_source = _source(external_factor_panel, external_factor_panel_ref, external_factor_panel_sha256)
+        _contract(external, "factor-panel")
+        _require(panel.get("payload", {}).get("native", {}).get("descriptor") == external.get("payload", {}).get("native", {}).get("descriptor") and panel.get("payload", {}).get("native", {}).get("descriptor") is not None, "factor-panel descriptors must match")
+        external_mapping = _panel_mapping(external)
+        _require(not panel_records.intersection(_panel_record_keys(external)), "factor-panel inputs must have disjoint record sets")
+        for ticker, instrument_id in external_mapping.items():
+            _require(ticker not in mapping or mapping[ticker] == instrument_id, "factor-panel ticker mappings conflict")
+            mapping[ticker] = instrument_id
+        _require(len(mapping) == len(set(mapping.values())), "combined factor-panel mapping must be one-to-one")
+        sources.append({"profile": "factor-panel", "version": "1.0.0", **external_source})
     evaluation_path = run_dir / "oos" / snapshot / "evaluation.json"
     evaluation = read_json(evaluation_path); descriptor = _descriptor(evaluation)
     prediction_path = run_dir / "oos" / snapshot / "predictions.parquet"
@@ -93,7 +120,7 @@ def build_snapshot_envelopes(
     _require(metrics, "evaluation has no finite scalar metrics")
     prediction_hash = "sha256:" + sha256_file(prediction_path)
     evidence = [f"artifact://{prediction_path.name}#{prediction_hash}", f"artifact://{evaluation_path.name}#sha256:{sha256_file(evaluation_path)}"]
-    lineage = {"sources": [{"profile": "factor-panel", "version": "1.0.0", **panel_source}, {"profile": "market-bar", "version": "1.0.0", **bars_source}], "evidence_refs": evidence}
+    lineage = {"sources": sources + [{"profile": "market-bar", "version": "1.0.0", **bars_source}], "evidence_refs": evidence}
     common = {"dataset_id": factor_id, "producer": "skill-factor-grouped-wrapper", "generated_at": completed_at, "provenance": []}
     factor = {"$contract": {"envelope": "quantskills-envelope", "envelope_version": "1.0.0", "profile": "factor-panel", "profile_version": "1.0.0"}, "meta": common,
               "schema": {"primary_key": ["instrument_id", "timestamp", "factor_id"], "fields": {key: {"type": typ, "nullable": key == "value", **({"format": "date-time"} if key == "timestamp" else {}), **({"unit": "score"} if key == "value" else {})} for key, typ in {"instrument_id":"string","timestamp":"string","factor_id":"string","value":"number","direction":"string","frequency":"string","universe":"string","missing_policy":"string","neutralization":"string"}.items()}},

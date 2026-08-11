@@ -45,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
     dag.add_argument("--factor-panel-ref", required=True)
     dag.add_argument("--market-bar-ref", required=True)
     dag.add_argument("--factor-panel-sha256")
+    dag.add_argument("--external-factor-panel", type=Path)
+    dag.add_argument("--external-factor-panel-ref")
+    dag.add_argument("--external-factor-panel-sha256")
     dag.add_argument("--market-bar-sha256")
     return parser
 
@@ -90,6 +93,9 @@ def main() -> int:
                 snapshot=args.snapshot, output_dir=args.output_dir, factor_panel_ref=args.factor_panel_ref,
                 market_bar_ref=args.market_bar_ref, factor_panel_sha256=args.factor_panel_sha256,
                 market_bar_sha256=args.market_bar_sha256,
+                external_factor_panel=args.external_factor_panel,
+                external_factor_panel_ref=args.external_factor_panel_ref,
+                external_factor_panel_sha256=args.external_factor_panel_sha256,
             )
             payload = {"status": "complete", "outputs": {key: str(value) for key, value in paths.items()}}
         else:

@@ -54,6 +54,7 @@ quantSkills:
     envelope: {name: quantskills-envelope, version: 1.0.0}
     inputs:
       - {profile: factor-panel, version_range: ^1.0.0, required: true}
+      - {profile: factor-panel, version_range: ^1.0.0, required: false}
       - {profile: market-bar, version_range: ^1.0.0, required: true}
     outputs:
       - {profile: factor-panel, version: 1.0.0}
@@ -123,7 +124,7 @@ Use `pool_a_selection.json` as the Backward result, `pool_b_expansion.json` as t
 
 The frozen selection contains every available stage snapshot. Combined Backward and Forward runs produce exactly three OOS signals and three FactorBacktest evaluations: original A, Backward A*, and Forward final. Backward-only or Forward-only runs produce two. Read `references/algorithm.md` and `references/factor-backtest-integration.md` before changing search or scoring behavior.
 
-`export-dag` consumes `factor-panel@1.0.0` and `market-bar@1.0.0`, and emits `factor-panel@1.0.0`, `evaluation-result@1.0.0`, and `report-artifact@1.0.0`; it never emits `ranked-factor-set`. It accepts only daily lag-1/horizon-1 pipeline output, preserves the evaluation factor order in the descriptor, rejects incomplete snapshots, bad hashes/references, non-bijective ticker mappings, ambiguous market dates, duplicate predictions, and non-finite values.
+`export-dag` consumes `factor-panel@1.0.0` and `market-bar@1.0.0`, and may consume one additional `factor-panel@1.0.0` through `--external-factor-panel`; it emits `factor-panel@1.0.0`, `evaluation-result@1.0.0`, and `report-artifact@1.0.0`; it never emits `ranked-factor-set`. The optional panel is consumed only when supplied and must have an identical native descriptor, compatible one-to-one ticker mapping, and a disjoint record set. It accepts only daily lag-1/horizon-1 pipeline output, preserves the evaluation factor order in the descriptor, rejects incomplete snapshots, bad hashes/references, non-bijective ticker mappings, ambiguous market dates, duplicate predictions, and non-finite values.
 
 ## Project Status
 

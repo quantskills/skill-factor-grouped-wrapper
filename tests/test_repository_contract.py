@@ -37,6 +37,11 @@ def test_skill_frontmatter_and_openai_metadata_are_current() -> None:
     assert registry["requires"] == ["skill-factor-backtest"]
     assert registry["schema_version"] == "2.1.0"
     assert registry["interface"]["outputs"][0]["profile"] == "factor-panel"
+    assert registry["interface"]["inputs"] == [
+        {"profile": "factor-panel", "version_range": "^1.0.0", "required": True},
+        {"profile": "factor-panel", "version_range": "^1.0.0", "required": False},
+        {"profile": "market-bar", "version_range": "^1.0.0", "required": True},
+    ]
 
     interface = yaml.safe_load((ROOT / "agents" / "openai.yaml").read_text(encoding="utf-8"))[
         "interface"
