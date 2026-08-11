@@ -15,6 +15,7 @@ from .experiment import (
     validate_experiment,
 )
 from .serialization import read_json
+from .dag_adapter import build_snapshot_envelopes
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +36,19 @@ def build_parser() -> argparse.ArgumentParser:
     oos.add_argument("--run-dir", type=Path, required=True)
     oos.add_argument("--force", action="store_true", help="Explicitly rerun an existing OOS evaluation")
     oos.add_argument("--report", action="store_true", help="Ask FactorBacktest to generate its PDF report")
+    dag = subparsers.add_parser("export-dag", help="Export one completed OOS snapshot as DAG envelopes")
+    dag.add_argument("--run-dir", type=Path, required=True)
+    dag.add_argument("--snapshot", required=True)
+    dag.add_argument("--factor-panel", type=Path, required=True)
+    dag.add_argument("--market-bar", type=Path, required=True)
+    dag.add_argument("--output-dir", type=Path, required=True)
+    dag.add_argument("--factor-panel-ref", required=True)
+    dag.add_argument("--market-bar-ref", required=True)
+    dag.add_argument("--factor-panel-sha256")
+    dag.add_argument("--external-factor-panel", type=Path)
+    dag.add_argument("--external-factor-panel-ref")
+    dag.add_argument("--external-factor-panel-sha256")
+    dag.add_argument("--market-bar-sha256")
     return parser
 
 
@@ -73,6 +87,17 @@ def main() -> int:
                 config, args.run_dir, force=bool(args.force), report=bool(args.report)
             )
             payload = {"status": "oos_evaluated", "oos_comparison": str(path), "evaluation": read_json(path)}
+        elif args.command == "export-dag":
+            paths = build_snapshot_envelopes(
+                factor_panel=args.factor_panel, market_bar=args.market_bar, run_dir=args.run_dir,
+                snapshot=args.snapshot, output_dir=args.output_dir, factor_panel_ref=args.factor_panel_ref,
+                market_bar_ref=args.market_bar_ref, factor_panel_sha256=args.factor_panel_sha256,
+                market_bar_sha256=args.market_bar_sha256,
+                external_factor_panel=args.external_factor_panel,
+                external_factor_panel_ref=args.external_factor_panel_ref,
+                external_factor_panel_sha256=args.external_factor_panel_sha256,
+            )
+            payload = {"status": "complete", "outputs": {key: str(value) for key, value in paths.items()}}
         else:
             raise AssertionError(f"Unhandled command: {args.command}")
         print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
