@@ -129,6 +129,10 @@ The frozen selection contains every available stage snapshot. Combined Backward 
 
 Treat this repository as an X-Tech-group-maintained QUANTSKILLS Community Project. Interpret `runnable` as local tests and synthetic smoke validation only, not QUANTSKILLS certification, endorsement, investment advice, or production readiness.
 
+## Research Risk Disclosure
+
+Use only user-authorized factor banks and market data; the repository supplies no real market data. Research assumptions are that the configured daily `execution_lag=1`, `horizon=1`, fixed train/validation/OOS split, LightGBM parameters, and FactorBacktest settings remain appropriate for the research run. Parameters are the supplied YAML configuration and the fixed daily adapter contract. Limitations include one validation interval, greedy grouped selection, model and data sensitivity, and no guarantee that validation IC or OOS metrics persist. Keep the OOS seal and treat outputs only as research and education material; this is not investment advice, a return promise, or authorization to trade. The risk boundary excludes live execution, suitability assessment, and production validation.
+
 ## References
 
 - `references/input_schema.md`: configuration fields, input schema, date alignment, preprocessing, and cache layout.

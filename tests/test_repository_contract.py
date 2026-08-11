@@ -101,6 +101,12 @@ def test_public_docs_state_community_and_runtime_boundaries() -> None:
             assert platform in readme
 
 
+def test_skill_includes_research_risk_disclosure() -> None:
+    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8").lower()
+    for token in ("data", "assum", "parameter", "limitation", "risk", "research", "education", "not investment advice"):
+        assert token in skill
+
+
 def test_public_config_uses_realistic_factor_prefixes() -> None:
     config = yaml.safe_load((ROOT / "examples" / "config.yaml").read_text(encoding="utf-8"))
     assert config["selection"]["forward_enabled"] is True

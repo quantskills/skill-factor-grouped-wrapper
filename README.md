@@ -215,7 +215,7 @@ python scripts/run_factor_grouped_wrapper.py --config examples/smoke_config.yaml
 | 示例数据 | Smoke fixture 完全由脚本合成，只验证机械流程，不证明因子质量。 |
 | 假设与参数 | 以 `examples/config.yaml`、`references/input_schema.md` 和实际代码校验为准。 |
 | 已知限制 | 当前为 LightGBM-only、单验证期、顺序多 seed 的分组贪心搜索。 |
-| 风险边界 | 输出仅用于研究，不构成投资建议、收益承诺、官方背书或生产交易验证。 |
+| 风险边界 | 输出仅供研究与教育，不构成任何投资建议、收益承诺、官方背书或生产交易验证；不包含实盘执行或适当性判断。 |
 
 ## 第三方依赖与归因
 
