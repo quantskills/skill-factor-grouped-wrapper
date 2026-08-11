@@ -3,4 +3,4 @@ description: Load the canonical factor-grouped-wrapper workflow.
 alwaysApply: false
 ---
 
-Read [the canonical skill instructions](../../SKILL.md) before using this skill. Use its `export-dag` command for closed contract outputs and do not emit ranked-factor-set.
+Read [the canonical skill instructions](SKILL.md) before using this skill. Use its `export-dag` command for closed contract outputs and do not emit ranked-factor-set.
