@@ -10,11 +10,11 @@
   <img src="pipeline/pipeline.png" alt="Factor Grouped Wrapper workflow" width="820">
 </p>
 
-`skill-factor-grouped-wrapper` is a grouped greedy wrapper Skill for large quantitative factor banks. It holds preprocessing and CPU LightGBM parameters fixed, fits on the training period, ranks candidates with daily cross-sectional validation Pearson IC, and persists candidates, fixed groups, and paths for resume and audit.
+`skill-factor-grouped-wrapper` is a grouped greedy wrapper Skill for large quantitative factor banks. It holds preprocessing and CPU LightGBM parameters fixed, fits on the training period, ranks candidates with daily cross-sectional validation Pearson IC or transaction-cost-aware hedged Sharpe, and persists candidates, fixed groups, and paths for resume and audit.
 
-Backward and Forward are independent modes. Backward removes groups from pool A; Forward adds groups from candidate pool B. When combined, every Forward seed starts from the single best selected pool A. Candidate search never runs a trading backtest. After the factor snapshots are frozen, the separate `skill-factor-backtest` CLI compares original A, Backward A*, and Forward final out of sample.
+Backward and Forward are independent modes. Backward removes groups from pool A; Forward adds groups from candidate pool B. When combined, every Forward seed starts from the single best selected pool A. IC-primary search never runs a trading backtest; Sharpe-primary search invokes the separate `skill-factor-backtest` CLI for every validation candidate. After the factor snapshots are frozen, the separate `skill-factor-backtest` CLI compares original A, Backward A*, and Forward final out of sample.
 
-`role: skill` `platforms: codex / claude-code / cursor / hermes / openclaw` `category: factor` `status: active` `maintainer: community` `validation: runnable` `model: LightGBM` `search metric: Pearson IC`
+`role: skill` `platforms: codex / claude-code / cursor / hermes / openclaw` `category: factor` `status: active` `maintainer: community` `validation: runnable` `model: LightGBM` `search metric: Pearson IC or hedged Sharpe`
 
 This repository is an X-Tech-group-maintained QUANTSKILLS Community Project. It has not received QUANTSKILLS certification, endorsement, or production-readiness approval. `validation: runnable` means only that repository tests and the synthetic smoke workflow pass.
 
@@ -45,11 +45,11 @@ Development uses fixed roles:
 
 ```text
 Train:      fit the fixed LightGBM model
-Validation: compare candidates by daily cross-sectional Pearson IC
+Validation: compare candidates by configured daily cross-sectional Pearson IC or transaction-cost-aware hedged Sharpe
 OOS:        remain sealed and never select factors, seeds, or parameters
 ```
 
-The public research template uses 2015-2021 for training, 2022 for validation, and 2023 through 2026-01 for OOS. These dates are configuration values, not hard-coded runtime behavior.
+The public research template uses 2010-2021 for training, 2022 for validation, and 2023 through 2026-01 for OOS. These dates are configuration values, not hard-coded runtime behavior.
 
 ## Inputs
 
@@ -64,7 +64,7 @@ date | ticker | alpha191_001 | alpha191_002 | ...
 - `initial_factors` and `external_factors` can limit columns; null selects every non-key column.
 - Factor names must not overlap between A and B.
 
-`data.market_data_root` must follow the `skill-factor-backtest` `BackTestData_pq` layout. The wrapper reads `trade_price.parquet` to build the supported next-day-execution, one-day forward-return target. FactorBacktest consumes the complete root during OOS evaluation.
+`data.market_data_root` must follow the `skill-factor-backtest` `BackTestData_pq` layout. The wrapper reads `trade_price.parquet` to build the supported next-day-execution, one-day forward-return target. FactorBacktest consumes the complete root during Sharpe-primary validation search and OOS evaluation.
 
 See [Input Schema](references/input_schema.md) for every configuration field and preprocessing rule.
 
@@ -82,7 +82,7 @@ Or install runtime dependencies directly:
 python -m pip install -r requirements.txt
 ```
 
-OOS evaluation also requires an accessible `skill-factor-backtest`. Configure `backtest.skill_root` or `FACTOR_BACKTEST_SKILL_ROOT`.
+Sharpe-primary search and OOS evaluation require an accessible `skill-factor-backtest`. Configure `backtest.skill_root` or `FACTOR_BACKTEST_SKILL_ROOT`.
 
 ## Configure
 
@@ -96,6 +96,15 @@ data:
 selection:
   primary_metric: mean_ic
   min_delta: 0.001
+  forward_enabled: true
+```
+
+To optimize transaction-cost-aware validation hedged Sharpe instead, use:
+
+```yaml
+selection:
+  primary_metric: sharpe
+  min_delta: 0.05
   forward_enabled: true
 ```
 
@@ -129,7 +138,7 @@ An existing OOS comparison is protected by default. Use `--force` only for an ex
 
 At each Backward iteration, evaluate every `current - group` and accept only the best group whose primary metric improves by at least `min_delta`. Move to the next finer stage when the current stage cannot improve. Forward evaluates every `current + group` under the same acceptance rule and stops when no group passes.
 
-For every seed and stage, factors are bucketed by `source_prefixes`, deterministically shuffled, and balanced across groups. Groups remain fixed inside that stage. After all sequential seed paths complete, the configured metric and diagnostic tie-breakers select one path. Survival frequency is evidence only; it does not vote a consensus pool.
+For every seed and stage, factors are bucketed by `source_prefixes`, deterministically shuffled, and balanced across groups. Groups remain fixed inside that stage. Within each greedy iteration, independent candidates may run concurrently through `runtime.candidate_workers`; independent seed paths may run concurrently through `runtime.seed_workers`, while dependent iterations inside each path remain sequential. After all seed paths complete, the configured metric and diagnostic tie-breakers select one path. Survival frequency is evidence only; it does not vote a consensus pool.
 
 See [Algorithm](references/algorithm.md) for exact grouping, ranking, and OOS-seal rules.
 
@@ -141,7 +150,7 @@ See [Algorithm](references/algorithm.md) for exact grouping, ranking, and OOS-se
 - `frozen_selection.json`: original A, Backward A*, and Forward final snapshots that are available in the run.
 - `oos_comparison.json`: OOS snapshot backtests and adjacent-stage metric deltas.
 
-Combined mode normally invokes FactorBacktest three times; Backward-only or Forward-only mode invokes it twice. Stage snapshots remain distinct even when two factor lists happen to be equal.
+IC-primary combined mode normally invokes FactorBacktest three times during OOS evaluation; Sharpe-primary mode additionally invokes it once per validation candidate. Backward-only or Forward-only mode invokes it twice. Stage snapshots remain distinct even when two factor lists happen to be equal.
 
 See [Output Contract](references/output_contract.md) for field-level schemas and [FactorBacktest Integration](references/factor-backtest-integration.md) for invocation and metric parsing.
 
@@ -172,10 +181,10 @@ For stage-by-stage inspection, run `python scripts/make_smoke_fixture.py`, then 
 ## Current Boundaries
 
 - Version 1 supports CPU LightGBM only, not MLP.
-- Seed paths are sequential; only LightGBM uses `model.n_jobs` internally.
+- Independent seed paths and within-iteration candidates may run concurrently through `runtime.seed_workers` and `runtime.candidate_workers`; dependent iterations inside each path remain sequential. LightGBM uses `model.n_jobs`, FactorBacktest subprocesses use `runtime.backtest_threads`, and `runtime.preload_features` trades memory for fewer repeated feature reads.
 - Search uses one validation interval rather than temporal cross-validation.
 - Greedy grouped search can miss jointly useful combinations and overfit validation comparisons.
-- Higher Pearson IC does not guarantee better returns, Sharpe, or drawdown.
+- Pearson IC and Sharpe optimization can select different pools; repeatedly comparing one validation-period Sharpe can also overfit.
 - Outputs are quantitative research artifacts, not investment advice, guaranteed returns, or production trading validation.
 
 See [Validation Notes](references/validation_notes.md) and [Source Boundary](references/source_boundary.md).
@@ -187,7 +196,7 @@ See [Validation Notes](references/validation_notes.md) and [Source Boundary](ref
 | Data source | The repository bundles no real factor or market data and accepts only data the user has the right to use. |
 | Example data | The smoke fixture is fully synthetic and validates mechanics, not factor quality. |
 | Assumptions and parameters | `examples/config.yaml`, `references/input_schema.md`, and runtime validation are authoritative. |
-| Known limitations | The current implementation is LightGBM-only and uses one validation interval with sequential multi-seed grouped greedy search. |
+| Known limitations | The current implementation is LightGBM-only and uses one validation interval with optional seed-path and within-iteration candidate concurrency; iterations inside each path remain sequential. |
 | Risk boundary | Outputs are research artifacts, not investment advice, promised returns, official endorsement, or production trading validation. |
 
 ## Third-Party Dependencies And Attribution

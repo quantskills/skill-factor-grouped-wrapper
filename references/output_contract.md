@@ -55,11 +55,13 @@ Written after Forward. Stable fields include `base_factors`, `candidate_factors`
 
 Written after the last configured development mode. Stable fields include `phase`, `selected_from_pool_a`, `added_from_pool_b`, `final_factors`, `factor_count`, `primary_metric`, `best_seed`, `best_candidate_id`, `search_metrics`, and `updated_at`. In Backward-only mode, `added_from_pool_b` is empty. In standalone Forward mode, `selected_from_pool_a` is original eligible A.
 
-Search metric objects contain:
+Search metric objects always contain:
 
 ```text
 mean_ic, icir, mean_rank_ic, rank_icir, valid_date_count, observation_count
 ```
+
+Sharpe-primary searches additionally contain `sharpe`, `total_return`, `hedged_total_return`, `max_drawdown`, `monthly_hedged_returns`, `backtest_mean_rank_ic`, `backtest_rank_icir`, and `backtest_observation_count`.
 
 ## Frozen Selection
 
@@ -96,11 +98,11 @@ date:int64 YYYYMMDD | ticker:int64 | prediction:finite numeric
 - adjacent-stage `comparisons` with `metric_deltas`
 - configuration/cache fingerprints and `completed_at`
 
-Parsed backtest metrics are `total_return`, `hedged_total_return`, `sharpe`, `max_drawdown`, `mean_ic`, `icir`, `monthly_hedged_returns`, and `observation_count`.
+Parsed backtest metrics are `total_return`, `hedged_total_return`, `sharpe`, `max_drawdown`, `mean_ic`, `icir`, `monthly_hedged_returns`, and `observation_count`. Sharpe is calculated from changes in the hedged NAV.
 
 ## Resumable Internal Evidence
 
-- `candidates/<candidate_id>/result.json` caches one factor tuple independently of seed/stage metadata.
+- `candidates/<candidate_id>/result.json` caches one factor tuple independently of seed/stage metadata. Sharpe candidates also store `validation_signal.parquet`, `validation_backtest/`, `backtest_invocation.json`, and stdout/stderr logs.
 - `paths/seed_<seed>/<phase>_state.json` is the authoritative resumable path state.
 - `<phase>_history.parquet` records every evaluated candidate row and acceptance flag.
 - `groups/*.json` freezes deterministic group assignments for the run.

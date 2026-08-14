@@ -14,6 +14,7 @@ metadata:
     - lightgbm
     - pearson-ic
     - factor-backtest
+    - sharpe
   platforms:
     - codex
     - claude-code
@@ -28,5 +29,5 @@ metadata:
     - skill-factor-backtest
   maintainer: X-Tech-group
   maintainer_type: community
-  summary_zh: 使用 LightGBM 和验证期 Pearson IC 对大规模量化因子池执行可恢复的分组后向剔除与前向加入，并对冻结集合进行样本外回测比较。
-  summary_en: Run resumable grouped backward elimination and forward inclusion for quantitative factor banks with LightGBM validation Pearson IC, then compare frozen OOS backtests.
+  summary_zh: 使用 LightGBM 和验证期 Pearson IC 或扣费对冲 Sharpe 对大规模量化因子池执行可恢复的分组后向剔除与前向加入，并对冻结集合进行样本外回测比较。
+  summary_en: Run resumable grouped backward elimination and forward inclusion with LightGBM validation Pearson IC or hedged Sharpe, then compare frozen OOS backtests.

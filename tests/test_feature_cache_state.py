@@ -5,8 +5,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
-from factor_grouped_wrapper.config import cache_dir, validate_config
+from factor_grouped_wrapper.config import cache_dir, config_fingerprint, validate_config
 from factor_grouped_wrapper.experiment import evaluate_oos_experiment, freeze_experiment
 from factor_grouped_wrapper.feature_store import (
     CachedFeatureStore,
@@ -143,6 +144,44 @@ def test_config_rejects_label_backtest_misalignment(tmp_path: Path) -> None:
     config = _toy_config(tmp_path)
     config["backtest"]["overrides"]["buy_sell_shift"] = 2
     with pytest.raises(ValueError, match="must equal"):
+        validate_config(config, check_paths=False)
+
+
+def test_execution_parallelism_is_validated_but_excluded_from_config_identity(
+    tmp_path: Path,
+) -> None:
+    config = _toy_config(tmp_path)
+    baseline = config_fingerprint(config)
+    prepare_development_cache(config)
+    run_dir = create_or_resume_run(config)
+    config["runtime"].update({
+        "candidate_workers": 12,
+        "seed_workers": 3,
+        "backtest_threads": 2,
+        "preload_features": True,
+    })
+
+    validate_config(config, check_paths=False)
+    assert config_fingerprint(config) == baseline
+    assert create_or_resume_run(config, run_dir) == run_dir
+    resolved = yaml.safe_load((run_dir / "config.resolved.yaml").read_text(encoding="utf-8"))
+    assert resolved["runtime"]["candidate_workers"] == 12
+    assert resolved["runtime"]["seed_workers"] == 3
+    assert resolved["runtime"]["preload_features"] is True
+
+    config["runtime"]["candidate_workers"] = 0
+    with pytest.raises(ValueError, match="candidate_workers"):
+        validate_config(config, check_paths=False)
+
+
+def test_config_accepts_sharpe_and_requires_stats_savemode(tmp_path: Path) -> None:
+    config = _toy_config(tmp_path)
+    config["selection"]["primary_metric"] = "sharpe"
+    config["backtest"]["search_savemode"] = 2
+    validate_config(config, check_paths=False)
+
+    config["backtest"]["search_savemode"] = 1
+    with pytest.raises(ValueError, match="search_savemode"):
         validate_config(config, check_paths=False)
 
 

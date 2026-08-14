@@ -80,3 +80,7 @@ backtest:
 runtime:
   output_root: ../.smoke/runs
   cache_root: ../.smoke/cache
+  candidate_workers: 1
+  seed_workers: 1
+  backtest_threads: 1
+  preload_features: false

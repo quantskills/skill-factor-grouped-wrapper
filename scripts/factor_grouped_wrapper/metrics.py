@@ -86,6 +86,17 @@ def _numeric(frame: pd.DataFrame, name: str | None) -> pd.Series:
     return pd.to_numeric(frame[name], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
 
 
+def annualized_sharpe_from_nav(nav: pd.Series) -> float:
+    clean = pd.to_numeric(nav, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    returns = clean.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    if len(returns) < 2:
+        return 0.0
+    standard_deviation = float(returns.std(ddof=1))
+    if not np.isfinite(standard_deviation) or standard_deviation <= 0.0:
+        return 0.0
+    return float(np.sqrt(252.0) * returns.mean() / standard_deviation)
+
+
 def parse_backtest_metrics(output_dir: str | Path, init_cash: float) -> dict[str, Any]:
     root = Path(output_dir)
     required = [root / "stats.csv", root / "ICs.csv", root / "group_ret.csv"]
@@ -101,9 +112,7 @@ def parse_backtest_metrics(output_dir: str | Path, init_cash: float) -> dict[str
     hedged_nav = _numeric(stats, "hedged_unrealized_pnl")
     if absolute_nav.empty or hedged_nav.empty:
         raise ValueError("stats.csv lacks usable unrealized_pnl or hedged_unrealized_pnl")
-    daily = _numeric(stats, "DailyPCT")
-    daily_std = float(daily.std(ddof=1)) if len(daily) > 1 else float("nan")
-    sharpe = float(np.sqrt(252.0) * daily.mean() / daily_std) if daily_std > 0 else 0.0
+    sharpe = annualized_sharpe_from_nav(hedged_nav)
     drawdown = _numeric(stats, "MaxDrawdown")
 
     preferred_ic = "1d" if "1d" in ics.columns else None
@@ -122,7 +131,7 @@ def parse_backtest_metrics(output_dir: str | Path, init_cash: float) -> dict[str
         {"date": dates, "nav": pd.to_numeric(stats["hedged_unrealized_pnl"], errors="coerce")}
     )
     nav_frame = nav_frame.dropna().sort_values("date").set_index("date")
-    monthly = nav_frame["nav"].resample("ME").last().pct_change().dropna()
+    monthly = nav_frame["nav"].resample("ME").last().pct_change(fill_method=None).dropna()
     return {
         "total_return": float(absolute_nav.iloc[-1] / float(init_cash) - 1.0),
         "hedged_total_return": float(hedged_nav.iloc[-1] / float(init_cash) - 1.0),

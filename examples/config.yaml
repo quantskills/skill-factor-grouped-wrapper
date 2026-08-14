@@ -6,7 +6,7 @@ data:
   external_factors: null
 
 split:
-  train_start: "2015-01-01"
+  train_start: "2010-01-04"
   train_end: "2021-12-31"
   valid_start: "2022-01-01"
   valid_end: "2022-12-31"
@@ -63,11 +63,16 @@ selection:
   min_delta: 0.001
   forward_enabled: true
 
+# To optimize validation-period hedged Sharpe instead, use:
+# primary_metric: sharpe
+# min_delta: 0.05
+
 backtest:
   skill_root: null
   python_executable: null
   strategy: long_only_equal_weight
   init_cash: 100000000
+  search_savemode: 2
   final_savemode: 3
   reverse: false
   overrides:
@@ -83,3 +88,7 @@ backtest:
 runtime:
   output_root: ./runs
   cache_root: ./cache
+  candidate_workers: 1
+  seed_workers: 1
+  backtest_threads: 1
+  preload_features: false

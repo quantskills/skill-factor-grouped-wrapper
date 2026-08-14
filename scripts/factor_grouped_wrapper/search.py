@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -15,11 +16,15 @@ from .state import update_lifecycle, utc_now
 
 
 SEARCH_STATE_SCHEMA_VERSION = 3
-SEARCH_EVALUATOR_VERSION = "pearson_ic_v1"
 
 
 class Evaluator(Protocol):
     def evaluate(self, spec: CandidateSpec) -> EvaluationResult: ...
+
+
+def _evaluator_version(evaluator: Evaluator, primary: str) -> str:
+    fallback = "factor_backtest_sharpe_v1" if primary == "sharpe" else "pearson_ic_v1"
+    return str(getattr(evaluator, "evaluator_version", fallback))
 
 
 def _metric_ranking_key(metrics: dict[str, Any], primary: str) -> tuple[float, ...]:
@@ -96,7 +101,11 @@ def _load_or_initialize(
     history_path = _history_path(run_dir, seed, phase)
     if state_path.is_file():
         state = read_json(state_path)
-        if state.get("schema_version") != SEARCH_STATE_SCHEMA_VERSION:
+        expected_evaluator = _evaluator_version(evaluator, primary)
+        if (
+            state.get("schema_version") != SEARCH_STATE_SCHEMA_VERSION
+            or state.get("evaluator_version") != expected_evaluator
+        ):
             raise RuntimeError(
                 "Existing search state uses an incompatible evaluator; start a new run directory"
             )
@@ -105,7 +114,7 @@ def _load_or_initialize(
     result = evaluator.evaluate(spec)
     state = {
         "schema_version": SEARCH_STATE_SCHEMA_VERSION,
-        "evaluator_version": SEARCH_EVALUATOR_VERSION,
+        "evaluator_version": _evaluator_version(evaluator, primary),
         "phase": phase,
         "seed": seed,
         "status": "running",
@@ -176,11 +185,20 @@ def _evaluate_iteration(
     baseline_metrics: dict[str, Any],
     selection: dict,
     history: list[dict[str, Any]],
+    candidate_workers: int = 1,
 ) -> tuple[bool, EvaluationResult | None]:
     if not specs:
         return False, None
     primary = str(selection["primary_metric"])
-    evaluated = [(spec, evaluator.evaluate(spec)) for spec in specs]
+    worker_count = min(max(1, int(candidate_workers)), len(specs))
+    if worker_count == 1:
+        results = [evaluator.evaluate(spec) for spec in specs]
+    else:
+        with ThreadPoolExecutor(
+            max_workers=worker_count, thread_name_prefix="wrapper-candidate"
+        ) as executor:
+            results = list(executor.map(evaluator.evaluate, specs))
+    evaluated = list(zip(specs, results, strict=True))
     _, best = sorted(evaluated, key=lambda item: _ranking_key(item[1], primary))[0]
     accepted, _ = is_improvement(best.metrics, baseline_metrics, selection)
     for spec, result in evaluated:
@@ -229,7 +247,12 @@ def run_backward_path(
                 set(state["current_factors"]), groups, "backward", seed, stage_name, iteration
             )
             accepted, best = _evaluate_iteration(
-                evaluator, specs, state["baseline_metrics"], selection, state["history"]
+                evaluator,
+                specs,
+                state["baseline_metrics"],
+                selection,
+                state["history"],
+                int(config.get("runtime", {}).get("candidate_workers", 1)),
             )
             state["next_iteration"] = iteration + 1
             if not accepted or best is None:
@@ -284,7 +307,12 @@ def run_forward_path(
             set(state["current_factors"]), groups, "forward", seed, "external", iteration
         )
         accepted, best = _evaluate_iteration(
-            evaluator, specs, state["baseline_metrics"], selection, state["history"]
+            evaluator,
+            specs,
+            state["baseline_metrics"],
+            selection,
+            state["history"],
+            int(config.get("runtime", {}).get("candidate_workers", 1)),
         )
         state["next_iteration"] = iteration + 1
         if not accepted or best is None:
@@ -428,8 +456,25 @@ def _write_pool_b_expansion(
 def run_backward_search(config: dict[str, Any], run_dir: Path, evaluator: Evaluator) -> Path:
     manifest = load_cache_manifest(config)
     initial = manifest["initial_factors"]
-    for seed in [int(value) for value in config["grouping"]["seeds"]]:
-        run_backward_path(config, run_dir, evaluator, seed, initial)
+    seeds = [int(value) for value in config["grouping"]["seeds"]]
+    seed_workers = min(
+        max(1, int(config.get("runtime", {}).get("seed_workers", 1))), len(seeds)
+    )
+    if seed_workers == 1:
+        for seed in seeds:
+            run_backward_path(config, run_dir, evaluator, seed, initial)
+    else:
+        with ThreadPoolExecutor(
+            max_workers=seed_workers, thread_name_prefix="wrapper-backward-seed"
+        ) as executor:
+            list(
+                executor.map(
+                    lambda seed: run_backward_path(
+                        config, run_dir, evaluator, seed, initial
+                    ),
+                    seeds,
+                )
+            )
     checkpoint = build_development_checkpoint(config, run_dir, "backward")
     checkpoint_payload = read_json(checkpoint)
     pool_a_path, pool_a = _write_pool_a_selection(run_dir, initial, checkpoint_payload)
@@ -463,8 +508,27 @@ def run_forward_search(config: dict[str, Any], run_dir: Path, evaluator: Evaluat
             "search_metrics": baseline.metrics,
         }
     start_factors = list(pool_a["selected_factors"])
-    for seed in [int(value) for value in config["grouping"]["seeds"]]:
-        run_forward_path(config, run_dir, evaluator, seed, start_factors, external)
+    seeds = [int(value) for value in config["grouping"]["seeds"]]
+    seed_workers = min(
+        max(1, int(config.get("runtime", {}).get("seed_workers", 1))), len(seeds)
+    )
+    if seed_workers == 1:
+        for seed in seeds:
+            run_forward_path(
+                config, run_dir, evaluator, seed, start_factors, external
+            )
+    else:
+        with ThreadPoolExecutor(
+            max_workers=seed_workers, thread_name_prefix="wrapper-forward-seed"
+        ) as executor:
+            list(
+                executor.map(
+                    lambda seed: run_forward_path(
+                        config, run_dir, evaluator, seed, start_factors, external
+                    ),
+                    seeds,
+                )
+            )
     checkpoint = build_development_checkpoint(config, run_dir, "forward")
     _, final_path = _write_pool_b_expansion(run_dir, pool_a, external, read_json(checkpoint))
     update_lifecycle(run_dir, "FORWARD_DONE")

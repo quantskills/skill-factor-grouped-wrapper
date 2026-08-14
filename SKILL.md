@@ -1,6 +1,6 @@
 ---
 name: factor-grouped-wrapper
-description: Run resumable grouped greedy wrapper selection for large quantitative factor banks with CPU LightGBM, validation-period Pearson IC scoring, backward elimination, optional forward inclusion, frozen stage snapshots, and sealed out-of-sample FactorBacktest comparison. Use when an agent needs to reduce Alpha101/Alpha191 or other wide factor pools, add candidates from an external factor bank, resume an interrupted search, freeze original/backward/forward factor sets, or compare their OOS trading performance. Also use for Chinese requests such as 分组因子筛选、因子池淘汰、前向加入、后向删除、wrapper 因子选择或筛选后回测。
+description: Run resumable grouped greedy wrapper selection for large quantitative factor banks with CPU LightGBM, validation-period Pearson IC or FactorBacktest Sharpe scoring, backward elimination, optional forward inclusion, frozen stage snapshots, and sealed out-of-sample FactorBacktest comparison. Use when an agent needs to reduce Alpha101/Alpha191 or other wide factor pools, add candidates from an external factor bank, resume an interrupted search, freeze original/backward/forward factor sets, or compare their OOS trading performance. Also use for Chinese requests such as 分组因子筛选、因子池淘汰、前向加入、后向删除、wrapper 因子选择或筛选后回测。
 license: GPL-3.0-only
 metadata:
   organization: QuantSkills
@@ -20,6 +20,7 @@ quantSkills:
     - forward-selection
     - lightgbm
     - pearson-ic
+    - sharpe
     - factor-backtest
   platforms:
     - claude-code
@@ -29,8 +30,8 @@ quantSkills:
   status: active
   validation_level: runnable
   maintainer_type: community
-  summary_zh: 使用 LightGBM 与验证期 Pearson IC 对大规模因子池执行可恢复的分组后向剔除和前向加入，并比较冻结集合的样本外回测。
-  summary_en: Run resumable grouped backward elimination and forward inclusion with LightGBM validation Pearson IC, then compare frozen OOS backtests.
+  summary_zh: 使用 LightGBM 与验证期 Pearson IC 或扣费对冲 Sharpe 对大规模因子池执行可恢复的分组后向剔除和前向加入，并比较冻结集合的样本外回测。
+  summary_en: Run resumable grouped backward elimination and forward inclusion with LightGBM validation Pearson IC or hedged Sharpe, then compare frozen OOS backtests.
   license: GPL-3.0-only
   requires:
     - skill-factor-backtest
@@ -38,7 +39,7 @@ quantSkills:
 
 # Factor Grouped Wrapper
 
-Use this skill to select factor subsets by retraining a fixed CPU LightGBM model and scoring validation predictions with daily cross-sectional Pearson IC. Treat Backward elimination and Forward inclusion as independent modes that can also share one run. Call the external `factor-backtest` public CLI only for frozen OOS snapshots.
+Use this skill to select factor subsets by retraining a fixed CPU LightGBM model. Score validation predictions with daily cross-sectional Pearson IC by default, or call the external `factor-backtest` public CLI on the validation period to optimize transaction-cost-aware hedged Sharpe. Treat Backward elimination and Forward inclusion as independent modes that can also share one run. Always reserve OOS FactorBacktest results for frozen snapshots.
 
 ## Core Workflow
 
@@ -51,7 +52,7 @@ python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml valid
 python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml prepare-cache
 ```
 
-4. Run grouped backward elimination. Compare all seed paths by validation Pearson IC, select one best pool A result, and resume by passing the existing run directory:
+4. Run grouped backward elimination. Compare all seed paths by the configured validation metric, select one best pool A result, and resume by passing the existing run directory:
 
 ```bash
 python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml search-backward
@@ -78,18 +79,18 @@ python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml evalu
 
 ## Integrity Rules
 
-- Fit search candidates only on the configured training period (2015-2021 in the public template) and rank them only on the configured validation period (2022 in the template).
-- Keep LightGBM parameters, preprocessing, tradable universe, backtest parameters, and group assignments fixed while comparing candidates.
-- Use `mean_ic` as the default optimization target and require `min_delta` before accepting a group change. Retain RankIC only as a diagnostic and late tie-break metric.
+- Fit search candidates only on the configured training period (2010-2021 in the public template) and rank them only on the configured validation period (2022 in the template).
+- Keep LightGBM parameters, preprocessing, tradable universe, backtest parameters, and group assignments fixed while comparing candidates. Use `runtime.candidate_workers` to parallelize independent candidates within one greedy iteration and `runtime.seed_workers` to parallelize independent seed paths; dependent iterations inside each path remain sequential. Use `runtime.preload_features` only when sufficient memory is available.
+- Use `mean_ic` as the default optimization target with an IC-scale `min_delta`. Set `primary_metric: sharpe` and a Sharpe-scale `min_delta` to rank candidates by validation-period, transaction-cost-aware hedged Sharpe. Retain IC metrics as diagnostics and tie-break evidence in Sharpe mode.
 - Never tune on, rank candidates with, or repeatedly inspect the configured OOS period (2023 through 2026-01 in the template).
 - Refuse OOS evaluation without `frozen_selection.json`; refuse overwriting an existing OOS evaluation unless `--force` is explicit.
-- Invoke `skill-factor-backtest/scripts/run_factor_backtest.py`; do not import its internal engine.
+- Invoke `skill-factor-backtest/scripts/run_factor_backtest.py`; do not import its internal engine. In Sharpe mode call it only on validation predictions during search; after freezing call it on OOS predictions for reporting.
 
 ## Output Contract
 
 Use `pool_a_selection.json` as the Backward result, `pool_b_expansion.json` as the optional Forward result, and `final_factor_pool.json` as the final development result. `freeze` combines these files with the original eligible A factors from the cache manifest. When Forward is disabled or pool B is empty, write the final pool immediately from pool A. Treat `development_checkpoint.json`, per-seed states, histories, groups, and candidate directories as resumable internal evidence. Read `references/output_contract.md` before consuming these files programmatically.
 
-The frozen selection contains every available stage snapshot. Combined Backward and Forward runs produce exactly three OOS signals and three FactorBacktest evaluations: original A, Backward A*, and Forward final. Backward-only or Forward-only runs produce two. Read `references/algorithm.md` and `references/factor-backtest-integration.md` before changing search or scoring behavior.
+The frozen selection contains every available stage snapshot. Combined Backward and Forward runs produce exactly three OOS signals and three FactorBacktest evaluations: original A, Backward A*, and Forward final. Backward-only or Forward-only runs produce two. Search metrics always include prediction IC diagnostics; Sharpe mode also includes validation trading metrics and candidate-level backtest evidence. Read `references/algorithm.md` and `references/factor-backtest-integration.md` before changing search or scoring behavior.
 
 ## Project Status
 

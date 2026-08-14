@@ -8,7 +8,7 @@ import yaml
 
 from .config import cache_fingerprint, config_fingerprint, public_config
 from .feature_store import load_cache_manifest
-from .serialization import atomic_write_json, atomic_write_text, fingerprint, read_json
+from .serialization import atomic_write_json, atomic_write_text, read_json
 
 
 LIFECYCLE_ORDER = {
@@ -46,8 +46,14 @@ def create_or_resume_run(config: dict[str, Any], run_dir: str | Path | None = No
     resolved_path = run_path / "config.resolved.yaml"
     if resolved_path.is_file():
         existing = yaml.safe_load(resolved_path.read_text(encoding="utf-8"))
-        if fingerprint(existing) != config_fingerprint(config):
+        if config_fingerprint(existing) != config_fingerprint(config):
             raise RuntimeError("Resolved configuration does not match the existing run")
+        resolved = public_config(config)
+        if existing != resolved:
+            atomic_write_text(
+                resolved_path,
+                yaml.safe_dump(resolved, sort_keys=False, allow_unicode=True),
+            )
         return run_path
     if run_path.exists() and any(run_path.iterdir()):
         raise FileExistsError(f"Run directory is non-empty but has no resolved config: {run_path}")

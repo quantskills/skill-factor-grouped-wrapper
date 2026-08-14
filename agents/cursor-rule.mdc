@@ -1,5 +1,5 @@
 ---
-description: Use this Skill for grouped greedy Backward elimination or Forward inclusion on quantitative factor banks with validation Pearson IC and frozen OOS backtests.
+description: Use this Skill for grouped greedy Backward elimination or Forward inclusion on quantitative factor banks with validation Pearson IC or hedged Sharpe and frozen OOS backtests.
 alwaysApply: false
 ---
 
@@ -19,8 +19,8 @@ Workflow:
 2. Read only the referenced contract needed for the task.
 3. Run the bundled CLI from the Skill root.
 4. Preserve the documented Train/Validation/OOS boundary and configuration fingerprint when resuming.
-5. Do not tune on OOS results or invoke FactorBacktest for search candidates.
-6. Do not invent MLP support, parallel seed execution, alternate label horizons, or undocumented outputs.
+5. Do not tune on OOS results. Invoke FactorBacktest for validation candidates only when `selection.primary_metric: sharpe`.
+6. Do not invent MLP support, alternate label horizons, or undocumented outputs. Use only the documented `runtime.seed_workers` and `runtime.candidate_workers` concurrency controls.
 7. Treat all results as quantitative research evidence, not investment advice or production validation.
 
 Entrypoint:
@@ -29,4 +29,4 @@ Entrypoint:
 python scripts/run_factor_grouped_wrapper.py --config <config-yaml> <command>
 ```
 
-Read `references/input_schema.md` for configuration and data, `references/output_contract.md` for artifacts, and `references/factor-backtest-integration.md` before OOS evaluation.
+Read `references/input_schema.md` for configuration and data, `references/output_contract.md` for artifacts, and `references/factor-backtest-integration.md` before Sharpe search or OOS evaluation.
