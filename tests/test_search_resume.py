@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import time
+from threading import Lock
 from pathlib import Path
 
 import pytest
@@ -41,6 +43,25 @@ class FakeEvaluator:
         return EvaluationResult(identifier, factors, metrics, Path("/tmp") / identifier)
 
 
+class ConcurrentEvaluator(FakeEvaluator):
+    def __init__(self, preferred: set[str]):
+        super().__init__(preferred)
+        self._lock = Lock()
+        self.active = 0
+        self.max_active = 0
+
+    def evaluate(self, spec: CandidateSpec) -> EvaluationResult:
+        with self._lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            time.sleep(0.02)
+            return super().evaluate(spec)
+        finally:
+            with self._lock:
+                self.active -= 1
+
+
 class ConflictingMetricEvaluator:
     def evaluate(self, spec: CandidateSpec) -> EvaluationResult:
         factors = tuple(sorted(spec.factors))
@@ -57,6 +78,28 @@ class ConflictingMetricEvaluator:
             "icir": mean_ic,
             "mean_rank_ic": mean_rank_ic,
             "rank_icir": mean_rank_ic,
+        }
+        return EvaluationResult(identifier, factors, metrics, Path("/tmp") / identifier)
+
+
+class SharpeEvaluator:
+    evaluator_version = "factor_backtest_sharpe_v1"
+
+    def __init__(self, preferred: set[str]):
+        self.preferred = preferred
+
+    def evaluate(self, spec: CandidateSpec) -> EvaluationResult:
+        factors = tuple(sorted(spec.factors))
+        sharpe = 1.0 - 0.2 * len(set(factors).difference(self.preferred)) - 0.4 * len(
+            self.preferred.difference(factors)
+        )
+        identifier = hashlib.sha256(repr(spec.normalized()).encode()).hexdigest()
+        metrics = {
+            "sharpe": sharpe,
+            "mean_ic": -sharpe,
+            "icir": -sharpe,
+            "mean_rank_ic": -sharpe,
+            "rank_icir": -sharpe,
         }
         return EvaluationResult(identifier, factors, metrics, Path("/tmp") / identifier)
 
@@ -94,6 +137,17 @@ def test_backward_path_eliminates_harmful_factors_and_resumes(tmp_path: Path) ->
     assert (tmp_path / "paths" / "seed_42" / "backward_history.parquet").is_file()
 
 
+def test_backward_path_evaluates_one_iteration_in_parallel(tmp_path: Path) -> None:
+    config = _config()
+    config["runtime"] = {"candidate_workers": 4}
+    evaluator = ConcurrentEvaluator({"A"})
+
+    state = run_backward_path(config, tmp_path, evaluator, 42, ["A", "B", "C", "D"])
+
+    assert state["current_factors"] == ["A"]
+    assert evaluator.max_active > 1
+
+
 def test_backward_path_prefers_pearson_ic_when_rank_ic_disagrees(tmp_path: Path) -> None:
     state = run_backward_path(
         _config(), tmp_path, ConflictingMetricEvaluator(), 42, ["A", "B", "C"]
@@ -108,11 +162,56 @@ def test_forward_path_adds_only_improving_group(tmp_path: Path) -> None:
     assert state["current_factors"] == ["A", "B"]
 
 
+def test_backward_and_forward_can_optimize_sharpe_when_ic_disagrees(tmp_path: Path) -> None:
+    config = _config()
+    config["selection"].update({"primary_metric": "sharpe", "min_delta": 0.05})
+
+    backward = run_backward_path(
+        config, tmp_path / "backward", SharpeEvaluator({"A"}), 42, ["A", "B", "C"]
+    )
+    forward = run_forward_path(
+        config, tmp_path / "forward", SharpeEvaluator({"A", "B"}), 42, ["A"], ["B", "C"]
+    )
+
+    assert backward["current_factors"] == ["A"]
+    assert forward["current_factors"] == ["A", "B"]
+
+
+def test_search_state_cannot_resume_across_ic_and_sharpe_modes(tmp_path: Path) -> None:
+    run_backward_path(_config(), tmp_path, FakeEvaluator({"A"}), 42, ["A", "B"])
+    sharpe_config = _config()
+    sharpe_config["selection"].update({"primary_metric": "sharpe", "min_delta": 0.05})
+
+    with pytest.raises(RuntimeError, match="incompatible evaluator"):
+        run_backward_path(
+            sharpe_config, tmp_path, SharpeEvaluator({"A"}), 42, ["A", "B"]
+        )
+
+
 def test_forward_resume_rejects_a_different_pool_a(tmp_path: Path) -> None:
     evaluator = FakeEvaluator({"A", "B"})
     run_forward_path(_config(), tmp_path, evaluator, 7, ["A"], ["B"])
     with pytest.raises(RuntimeError, match="current pool A"):
         run_forward_path(_config(), tmp_path, evaluator, 7, ["X"], ["B"])
+
+
+def test_backward_seed_paths_can_run_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = {"initial_factors": ["A", "B", "C"], "external_factors": []}
+    monkeypatch.setattr(
+        "factor_grouped_wrapper.search.load_cache_manifest", lambda config: manifest
+    )
+    config = _search_config(forward_enabled=False)
+    config["runtime"] = {"candidate_workers": 1, "seed_workers": 2}
+    evaluator = ConcurrentEvaluator({"A"})
+
+    run_backward_search(config, tmp_path, evaluator)
+
+    assert evaluator.max_active > 1
+    for seed in config["grouping"]["seeds"]:
+        state = read_json(tmp_path / "paths" / f"seed_{seed}" / "backward_state.json")
+        assert state["status"] == "complete"
 
 
 def test_backward_writes_pool_a_and_final_when_forward_is_disabled(

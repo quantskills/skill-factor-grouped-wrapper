@@ -18,6 +18,12 @@ REQUIRED_MARKET_FILES = (
     "trade_price.parquet", "balance_price.parquet", "open_price.parquet",
     "mask_isopen.parquet", "mask_isST.parquet",
 )
+PREDICTION_METRICS = {"mean_rank_ic", "rank_icir", "mean_ic", "icir"}
+BACKTEST_METRICS = {"sharpe"}
+SUPPORTED_METRICS = PREDICTION_METRICS | BACKTEST_METRICS
+EXECUTION_RUNTIME_KEYS = {
+    "candidate_workers", "seed_workers", "backtest_threads", "preload_features"
+}
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -42,7 +48,12 @@ def public_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def config_fingerprint(config: dict[str, Any]) -> str:
-    return fingerprint(public_config(config))
+    resolved = deepcopy(public_config(config))
+    runtime = resolved.get("runtime")
+    if isinstance(runtime, dict):
+        for key in EXECUTION_RUNTIME_KEYS:
+            runtime.pop(key, None)
+    return fingerprint(resolved)
 
 
 def cache_fingerprint(config: dict[str, Any]) -> str:
@@ -101,6 +112,13 @@ def validate_config(config: dict[str, Any], check_paths: bool = True) -> None:
     if int(config["model"].get("n_jobs", 0)) < 1:
         raise ValueError("model.n_jobs must be positive")
 
+    runtime = config["runtime"]
+    for key in ("candidate_workers", "seed_workers", "backtest_threads"):
+        if int(runtime.get(key, 1)) < 1:
+            raise ValueError(f"runtime.{key} must be positive")
+    if "preload_features" in runtime and not isinstance(runtime["preload_features"], bool):
+        raise ValueError("runtime.preload_features must be boolean")
+
     seeds = config["grouping"].get("seeds", [])
     if not seeds or len(set(int(seed) for seed in seeds)) != len(seeds):
         raise ValueError("grouping.seeds must contain unique values")
@@ -118,9 +136,15 @@ def validate_config(config: dict[str, Any], check_paths: bool = True) -> None:
     selection = config["selection"]
     if float(selection.get("min_delta", 0.0)) < 0:
         raise ValueError("selection.min_delta must be non-negative")
-    supported_metrics = {"mean_rank_ic", "rank_icir", "mean_ic", "icir"}
-    if selection.get("primary_metric") not in supported_metrics:
-        raise ValueError(f"Unsupported primary metric: {selection.get('primary_metric')}")
+    primary_metric = selection.get("primary_metric")
+    if primary_metric not in SUPPORTED_METRICS:
+        raise ValueError(f"Unsupported primary metric: {primary_metric}")
+    if primary_metric in BACKTEST_METRICS:
+        search_savemode = int(config["backtest"].get("search_savemode", 2))
+        if search_savemode not in (2, 3):
+            raise ValueError(
+                "Sharpe selection requires backtest.search_savemode to be 2 or 3"
+            )
 
     overrides = config["backtest"].get("overrides", {})
     if int(overrides.get("buy_sell_shift", 1)) != int(label["execution_lag"]):

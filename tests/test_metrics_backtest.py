@@ -7,13 +7,14 @@ import pandas as pd
 import pytest
 
 from factor_grouped_wrapper.backtest_evaluator import build_backtest_command, write_signal
-from factor_grouped_wrapper.metrics import calculate_prediction_metrics, is_improvement, parse_backtest_metrics
+from factor_grouped_wrapper.metrics import annualized_sharpe_from_nav, calculate_prediction_metrics, is_improvement, parse_backtest_metrics
 
 
 def test_parse_factor_backtest_outputs(tmp_path: Path) -> None:
     dates = pd.date_range("2022-01-03", periods=50, freq="B")
     nav = 100.0 * np.cumprod(np.repeat(1.001, len(dates)))
-    hedged = 100.0 * np.cumprod(np.repeat(1.0005, len(dates)))
+    hedged_returns = np.resize(np.array([0.0010, -0.0003, 0.0008, 0.0001]), len(dates))
+    hedged = 100.0 * np.cumprod(1.0 + hedged_returns)
     pd.DataFrame(
         {
             "date": dates.strftime("%Y%m%d"),
@@ -29,7 +30,12 @@ def test_parse_factor_backtest_outputs(tmp_path: Path) -> None:
     pd.DataFrame({"date": dates.strftime("%Y%m%d"), "group1": 1.0}).to_csv(
         tmp_path / "group_ret.csv", index=False
     )
+    expected_sharpe = annualized_sharpe_from_nav(pd.Series(hedged))
+    pd.read_csv(tmp_path / "stats.csv").assign(DailyPCT=99.0).to_csv(
+        tmp_path / "stats.csv", index=False
+    )
     metrics = parse_backtest_metrics(tmp_path, init_cash=100.0)
+    assert metrics["sharpe"] == pytest.approx(expected_sharpe)
     assert metrics["total_return"] > metrics["hedged_total_return"] > 0
     assert metrics["mean_ic"] > 0
     assert metrics["icir"] > 0

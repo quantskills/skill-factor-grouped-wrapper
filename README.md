@@ -10,11 +10,11 @@
   <img src="pipeline/pipeline.png" alt="Factor Grouped Wrapper workflow" width="820">
 </p>
 
-`skill-factor-grouped-wrapper` 是面向大规模量化因子库的分组贪心 Wrapper Skill。它固定预处理和 CPU LightGBM 参数，在训练集拟合模型，以验证期逐日截面 Pearson IC 为主要搜索指标，并保存可恢复的候选、分组和路径状态。
+`skill-factor-grouped-wrapper` 是面向大规模量化因子库的分组贪心 Wrapper Skill。它固定预处理和 CPU LightGBM 参数，在训练集拟合模型，可按验证期逐日截面 Pearson IC 或扣除交易成本后的对冲 Sharpe 搜索，并保存可恢复的候选、分组和路径状态。
 
-Backward 与 Forward 是两种可独立使用的模式：Backward 从因子池 A 分组剔除因子；Forward 从候选池 B 分组加入因子。当两者组合运行时，所有 Forward 随机种子都从唯一选定的 A 最优集合开始。搜索期间不运行回测；集合冻结后才调用独立的 `skill-factor-backtest`，比较原始 A、Backward A* 和 Forward final 的样本外表现。
+Backward 与 Forward 是两种可独立使用的模式：Backward 从因子池 A 分组剔除因子；Forward 从候选池 B 分组加入因子。当两者组合运行时，所有 Forward 随机种子都从唯一选定的 A 最优集合开始。默认 IC 模式在搜索期间不运行回测；Sharpe 模式会对每个验证期候选调用独立的 `skill-factor-backtest`。两种模式都只在集合冻结后比较原始 A、Backward A* 和 Forward final 的样本外表现。
 
-`role: skill` `platforms: codex / claude-code / cursor / hermes / openclaw` `category: factor` `status: active` `maintainer: community` `validation: runnable` `model: LightGBM` `search metric: Pearson IC`
+`role: skill` `platforms: codex / claude-code / cursor / hermes / openclaw` `category: factor` `status: active` `maintainer: community` `validation: runnable` `model: LightGBM` `search metric: Pearson IC or hedged Sharpe`
 
 本项目是由 X-Tech-group 维护的 QUANTSKILLS Community Project，尚未获得 QUANTSKILLS 官方认证、背书或生产可用性确认。`validation: runnable` 仅表示仓库测试和合成 smoke 流程通过。
 
@@ -35,7 +35,7 @@ Backward 与 Forward 是两种可独立使用的模式：Backward 从因子池 A
 - 大规模因子逐个增删需要训练过多模型，分组候选可降低搜索次数。
 - 单条随机路径容易受分组影响，多随机种子保留路径差异和因子存活频率。
 - 长流程中断后容易丢失进度，候选结果、路径状态和固定分组均可复用。
-- IC 筛选与交易回测容易混用，本 Skill 将验证期选择和冻结后 OOS 回测分开。
+- IC 与 Sharpe 是可切换的验证期筛选指标；无论采用哪种指标，冻结后 OOS 回测都不反馈到选择过程。
 - 因子池 A 的压缩和候选池 B 的扩张可以分别执行，也可以在同一 run 中衔接。
 
 ## 六阶段工作流
@@ -53,11 +53,11 @@ validate
 
 ```text
 Train:      固定 LightGBM 拟合
-Validation: 逐日截面 Pearson IC 比较候选
+Validation: 按配置使用逐日截面 Pearson IC 或扣费对冲 Sharpe 比较候选
 OOS:        保持封存，不参与因子、随机种子或参数选择
 ```
 
-默认研究模板为 2015-2021 训练、2022 验证、2023-2026-01 OOS；日期由 YAML 配置决定，不写死在代码中。
+默认研究模板为 2010-2021 训练、2022 验证、2023-2026-01 OOS；日期由 YAML 配置决定，不写死在代码中。
 
 ## 输入
 
@@ -76,7 +76,7 @@ date | ticker | alpha191_001 | alpha191_002 | ...
 
 ### 市场数据
 
-`data.market_data_root` 必须与 `skill-factor-backtest` 的 `BackTestData_pq` 结构一致。Wrapper 使用 `trade_price.parquet` 构造下一交易日执行的一日远期收益标签；OOS 阶段由 FactorBacktest 使用完整数据根目录。
+`data.market_data_root` 必须与 `skill-factor-backtest` 的 `BackTestData_pq` 结构一致。Wrapper 使用 `trade_price.parquet` 构造下一交易日执行的一日远期收益标签；Sharpe 搜索和 OOS 阶段由 FactorBacktest 使用完整数据根目录。
 
 完整字段与预处理规则见 [输入契约](references/input_schema.md)。
 
@@ -94,7 +94,7 @@ python -m pip install -e .
 python -m pip install -r requirements.txt
 ```
 
-OOS 回测还需要可访问的 `skill-factor-backtest`。可在 YAML 中设置 `backtest.skill_root`，也可使用环境变量 `FACTOR_BACKTEST_SKILL_ROOT`。
+Sharpe 搜索和 OOS 回测还需要可访问的 `skill-factor-backtest`。可在 YAML 中设置 `backtest.skill_root`，也可使用环境变量 `FACTOR_BACKTEST_SKILL_ROOT`。
 
 ## 配置
 
@@ -108,6 +108,15 @@ data:
 selection:
   primary_metric: mean_ic
   min_delta: 0.001
+  forward_enabled: true
+```
+
+改用验证期扣费对冲 Sharpe 时，将选择段改为：
+
+```yaml
+selection:
+  primary_metric: sharpe
+  min_delta: 0.05
   forward_enabled: true
 ```
 
@@ -141,7 +150,7 @@ python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml evalu
 
 Backward 在每轮评估所有 `current - group`，只接受主指标提升至少 `min_delta` 的最佳组；当前 stage 无提升后进入更细 stage。Forward 在每轮评估所有 `current + group`，使用相同接受规则，直至没有候选组通过门槛。
 
-每个 seed 的固定分组先按 `source_prefixes` 分桶，再确定性打乱并平衡放入组中。组在同一 stage 内不会因一次接受而重新随机。多 seed 完成后按主指标及诊断指标选择唯一最佳路径；存活频率只作为诊断，不自动投票生成集合。
+每个 seed 的固定分组先按 `source_prefixes` 分桶，再确定性打乱并平衡放入组中。组在同一 stage 内不会因一次接受而重新随机。同一轮候选可由 `runtime.candidate_workers` 并行，独立 seed 路径可由 `runtime.seed_workers` 并行；每条路径内依赖前序结果的迭代仍顺序执行。多 seed 完成后按主指标及诊断指标选择唯一最佳路径；存活频率只作为诊断，不自动投票生成集合。
 
 算法细节见 [算法说明](references/algorithm.md)。
 
@@ -155,7 +164,7 @@ Backward 在每轮评估所有 `current - group`，只接受主指标提升至�
 - `frozen_selection.json`：冻结的原始 A、Backward A*、Forward final 快照。
 - `oos_comparison.json`：所有冻结快照的 OOS 回测结果和相邻阶段指标差值。
 
-组合模式通常产生三个 FactorBacktest 调用；Backward-only 或 Forward-only 产生两个。即使两个阶段的因子列表相同，它们仍作为不同阶段快照分别记录。
+IC 模式的组合 OOS 阶段通常产生三个 FactorBacktest 调用；Sharpe 模式还会为每个验证候选产生一次调用。Backward-only 或 Forward-only 产生两个。即使两个阶段的因子列表相同，它们仍作为不同阶段快照分别记录。
 
 字段级定义见 [输出契约](references/output_contract.md)，FactorBacktest 参数和指标解析见 [回测集成说明](references/factor-backtest-integration.md)。
 
@@ -195,10 +204,10 @@ python scripts/run_factor_grouped_wrapper.py --config examples/smoke_config.yaml
 ## 当前边界
 
 - 当前版本只支持 CPU LightGBM，不支持 MLP。
-- 多 seed 搜索顺序执行；仅 LightGBM 内部使用 `model.n_jobs`。
+- 独立 seed 路径和同一轮候选分别可由 `runtime.seed_workers` 与 `runtime.candidate_workers` 并行；每条路径内依赖前序结果的迭代顺序执行。LightGBM 使用 `model.n_jobs`，回测子进程线程由 `runtime.backtest_threads` 限制；`runtime.preload_features` 可用更高内存占用减少重复读取。
 - 搜索使用单一验证期，不是时间序列交叉验证。
 - Greedy 分组搜索可能遗漏联合有效的组合，也可能过拟合验证期。
-- Pearson IC 提升不保证交易收益、Sharpe 或回撤同步改善。
+- Pearson IC 与 Sharpe 优化可能选择不同集合；单一验证期 Sharpe 也可能因重复比较而过拟合。
 - 结果仅用于量化研究，不构成投资建议、收益承诺或生产交易验证。
 
 更多限制见 [验证说明](references/validation_notes.md) 和 [数据来源边界](references/source_boundary.md)。
@@ -210,7 +219,7 @@ python scripts/run_factor_grouped_wrapper.py --config examples/smoke_config.yaml
 | 数据来源 | 仓库不附带真实因子或行情数据；只接受用户有权使用的数据。 |
 | 示例数据 | Smoke fixture 完全由脚本合成，只验证机械流程，不证明因子质量。 |
 | 假设与参数 | 以 `examples/config.yaml`、`references/input_schema.md` 和实际代码校验为准。 |
-| 已知限制 | 当前为 LightGBM-only、单验证期、顺序多 seed 的分组贪心搜索。 |
+| 已知限制 | 当前为 LightGBM-only、单验证期、支持 seed 路径与轮内候选并行的分组贪心搜索；路径内迭代仍顺序执行。 |
 | 风险边界 | 输出仅用于研究，不构成投资建议、收益承诺、官方背书或生产交易验证。 |
 
 ## 第三方依赖与归因

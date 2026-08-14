@@ -18,4 +18,4 @@ Maintain research integrity:
 
 - Keep OOS dates sealed until `frozen_selection.json` exists.
 - Do not use OOS backtest results to choose factors, seeds, group sizes, model parameters, or `min_delta`.
-- Do not present validation Pearson IC or OOS backtests as guaranteed returns, production readiness, trading advice, or an investment recommendation.
+- Do not present validation Pearson IC, validation Sharpe, or OOS backtests as guaranteed returns, production readiness, trading advice, or an investment recommendation.

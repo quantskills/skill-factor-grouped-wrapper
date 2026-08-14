@@ -17,12 +17,19 @@ from .contracts import CandidateSpec, EvaluationResult
 from .feature_store import CachedFeatureStore
 from .metrics import calculate_prediction_metrics, parse_backtest_metrics
 from .model import LightGBMModel
-from .serialization import atomic_write_json, fingerprint, read_json
+from .serialization import atomic_write_json, atomic_write_text, fingerprint, read_json
 
 
 SIGNAL_COLUMN = "prediction"
 BACKTEST_ENTRYPOINT = Path("scripts") / "run_factor_backtest.py"
-EVALUATOR_VERSION = "pearson_ic_v1"
+IC_EVALUATOR_VERSION = "pearson_ic_v1"
+SHARPE_EVALUATOR_VERSION = "factor_backtest_sharpe_v1"
+
+
+def candidate_evaluator_version(config: dict[str, Any]) -> str:
+    if config["selection"]["primary_metric"] == "sharpe":
+        return SHARPE_EVALUATOR_VERSION
+    return IC_EVALUATOR_VERSION
 
 
 def _utc_now() -> str:
@@ -103,8 +110,28 @@ class BacktestRunner:
         savemode: int, report: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         command = build_backtest_command(self.config, signal_path, output_dir, start, end, savemode, report)
-        completed = subprocess.run(command, check=False, capture_output=True, text=True)
-        invocation = {"command": command, "returncode": completed.returncode, "stdout": completed.stdout, "stderr": completed.stderr}
+        thread_count = int(self.config.get("runtime", {}).get("backtest_threads", 1))
+        thread_limits = {
+            name: str(thread_count)
+            for name in (
+                "OMP_NUM_THREADS",
+                "OPENBLAS_NUM_THREADS",
+                "MKL_NUM_THREADS",
+                "NUMEXPR_NUM_THREADS",
+            )
+        }
+        environment = os.environ.copy()
+        environment.update(thread_limits)
+        completed = subprocess.run(
+            command, check=False, capture_output=True, text=True, env=environment
+        )
+        invocation = {
+            "command": command,
+            "returncode": completed.returncode,
+            "thread_limits": thread_limits,
+            "stdout": completed.stdout,
+            "stderr": completed.stderr,
+        }
         if completed.returncode != 0:
             raise RuntimeError(f"FactorBacktest failed with exit code {completed.returncode}: {completed.stderr[-2000:]}")
         metrics = parse_backtest_metrics(output_dir, float(self.config["backtest"].get("init_cash", 1e8)))
@@ -126,7 +153,7 @@ def candidate_id(spec: CandidateSpec, config: dict[str, Any]) -> str:
     normalized = spec.normalized()
     return fingerprint({
         "schema_version": 3,
-        "evaluator_version": EVALUATOR_VERSION,
+        "evaluator_version": candidate_evaluator_version(config),
         "factors": list(normalized.factors),
         "config_fingerprint": config_fingerprint(config),
         "cache_fingerprint": cache_fingerprint(config),
@@ -145,6 +172,41 @@ class CandidateEvaluator:
         self.config = config
         self.run_dir = Path(run_dir).resolve()
         self.store = CachedFeatureStore(config, oos=False)
+        self.evaluator_version = candidate_evaluator_version(config)
+        self._preloaded_train: pd.DataFrame | None = None
+        self._preloaded_valid: pd.DataFrame | None = None
+        if bool(config.get("runtime", {}).get("preload_features", False)):
+            split = config["split"]
+            manifest = self.store.manifest
+            factors = sorted(
+                set(manifest["initial_factors"]).union(manifest["external_factors"])
+            )
+            self._preloaded_train = self.store.load_supervised(
+                factors, split["train_start"], split["train_end"]
+            )
+            self._preloaded_valid = self.store.load_supervised(
+                factors, split["valid_start"], split["valid_end"]
+            )
+
+    def _select_preloaded(self, frame: pd.DataFrame, factors: list[str]) -> pd.DataFrame:
+        return frame.loc[:, ["date", "ticker", *factors, "target"]]
+
+    def _load_candidate_frames(
+        self, factors: list[str], split: dict[str, Any]
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        if self._preloaded_train is not None and self._preloaded_valid is not None:
+            return (
+                self._select_preloaded(self._preloaded_train, factors),
+                self._select_preloaded(self._preloaded_valid, factors),
+            )
+        return (
+            self.store.load_supervised(
+                factors, split["train_start"], split["train_end"]
+            ),
+            self.store.load_supervised(
+                factors, split["valid_start"], split["valid_end"]
+            ),
+        )
 
     def evaluate(self, spec: CandidateSpec) -> EvaluationResult:
         normalized = spec.normalized()
@@ -161,8 +223,7 @@ class CandidateEvaluator:
             try:
                 split = self.config["split"]
                 factors = list(normalized.factors)
-                train = self.store.load_supervised(factors, split["train_start"], split["train_end"])
-                valid = self.store.load_supervised(factors, split["valid_start"], split["valid_end"])
+                train, valid = self._load_candidate_frames(factors, split)
                 if train.empty or valid.empty:
                     raise ValueError("Candidate has no aligned training or validation rows")
                 model = LightGBMModel(self.config["model"]).fit(train[factors], train["target"], train["date"])
@@ -170,8 +231,43 @@ class CandidateEvaluator:
                     prediction=model.predict(valid[factors])
                 )
                 metrics = calculate_prediction_metrics(scored)
+                if self.config["selection"]["primary_metric"] == "sharpe":
+                    signal_path = candidate_dir / "validation_signal.parquet"
+                    backtest_dir = candidate_dir / "validation_backtest"
+                    write_signal(scored, signal_path)
+                    backtest_metrics, invocation = BacktestRunner(self.config).run(
+                        signal_path,
+                        backtest_dir,
+                        split["valid_start"],
+                        split["valid_end"],
+                        int(self.config["backtest"].get("search_savemode", 2)),
+                    )
+                    metrics.update({
+                        "sharpe": backtest_metrics["sharpe"],
+                        "total_return": backtest_metrics["total_return"],
+                        "hedged_total_return": backtest_metrics["hedged_total_return"],
+                        "max_drawdown": backtest_metrics["max_drawdown"],
+                        "monthly_hedged_returns": backtest_metrics["monthly_hedged_returns"],
+                        "backtest_mean_rank_ic": backtest_metrics["mean_ic"],
+                        "backtest_rank_icir": backtest_metrics["icir"],
+                        "backtest_observation_count": backtest_metrics["observation_count"],
+                    })
+                    atomic_write_json(
+                        candidate_dir / "backtest_invocation.json",
+                        {
+                            "command": invocation["command"],
+                            "returncode": invocation["returncode"],
+                            "thread_limits": invocation["thread_limits"],
+                        },
+                    )
+                    atomic_write_text(
+                        candidate_dir / "backtest_stdout.log", invocation["stdout"]
+                    )
+                    atomic_write_text(
+                        candidate_dir / "backtest_stderr.log", invocation["stderr"]
+                    )
                 payload = {
-                    "schema_version": 3, "evaluator_version": EVALUATOR_VERSION,
+                    "schema_version": 3, "evaluator_version": self.evaluator_version,
                     "status": "complete", "candidate_id": identifier,
                     "spec": normalized.to_dict(), "factors": factors, "factor_count": len(factors),
                     "metrics": metrics, "train_rows": int(len(train)), "validation_rows": int(len(valid)),
