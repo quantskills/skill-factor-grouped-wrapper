@@ -1,6 +1,6 @@
 ---
 name: factor-grouped-wrapper
-description: Run resumable grouped greedy wrapper selection for large quantitative factor banks with CPU LightGBM, validation-period Pearson IC or FactorBacktest Sharpe scoring, backward elimination, optional forward inclusion, frozen stage snapshots, and sealed out-of-sample FactorBacktest comparison. Use when an agent needs to reduce Alpha101/Alpha191 or other wide factor pools, add candidates from an external factor bank, resume an interrupted search, freeze original/backward/forward factor sets, or compare their OOS trading performance. Also use for Chinese requests such as 分组因子筛选、因子池淘汰、前向加入、后向删除、wrapper 因子选择或筛选后回测。
+description: Run resumable grouped greedy wrapper selection for large quantitative factor banks with CPU LightGBM, validation-period Pearson IC or FactorBacktest Sharpe scoring, staged or fixed-order hierarchical backward elimination, optional forward inclusion, frozen stage snapshots, and sealed out-of-sample FactorBacktest comparison. Use when an agent needs to reduce Alpha101/Alpha191 or other wide factor pools, add candidates from an external factor bank, resume an interrupted search, freeze original/backward/forward factor sets, or compare their OOS trading performance. Also use for Chinese requests such as 分组因子筛选、因子池淘汰、前向加入、后向删除、wrapper 因子选择或筛选后回测。
 license: GPL-3.0-only
 metadata:
   organization: QuantSkills
@@ -52,7 +52,7 @@ python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml valid
 python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml prepare-cache
 ```
 
-4. Run grouped backward elimination. Compare all seed paths by the configured validation metric, select one best pool A result, and resume by passing the existing run directory:
+4. Run grouped backward elimination. `backward_mode: staged` uses balanced stages; `backward_mode: hierarchical_fixed_order` tests fixed five-factor removals, then singleton removals only inside the winning group. Compare all seed paths by the configured validation metric, select one best pool A result, and resume by passing the existing run directory:
 
 ```bash
 python scripts/run_factor_grouped_wrapper.py --config /path/to/config.yaml search-backward

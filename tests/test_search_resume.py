@@ -104,6 +104,19 @@ class SharpeEvaluator:
         return EvaluationResult(identifier, factors, metrics, Path("/tmp") / identifier)
 
 
+class AdditiveEvaluator:
+    """B and C are harmful; the fixed five-factor coarse group exposes them."""
+
+    weights = {"A": 0.10, "B": -0.03, "C": -0.02, "D": 0.0, "E": 0.0, "F": 0.0}
+
+    def evaluate(self, spec: CandidateSpec) -> EvaluationResult:
+        factors = tuple(sorted(spec.factors))
+        score = sum(self.weights[name] for name in factors)
+        identifier = hashlib.sha256(repr(spec.normalized()).encode()).hexdigest()
+        metrics = {name: score for name in ("mean_ic", "icir", "mean_rank_ic", "rank_icir")}
+        return EvaluationResult(identifier, factors, metrics, Path("/tmp") / identifier)
+
+
 def _config() -> dict:
     return {
         "selection": {
@@ -153,6 +166,19 @@ def test_backward_path_prefers_pearson_ic_when_rank_ic_disagrees(tmp_path: Path)
         _config(), tmp_path, ConflictingMetricEvaluator(), 42, ["A", "B", "C"]
     )
     assert state["current_factors"] == ["A", "C"]
+
+
+def test_hierarchical_backward_refines_only_the_winning_coarse_group(tmp_path: Path) -> None:
+    config = _config()
+    config["grouping"].update({
+        "backward_mode": "hierarchical_fixed_order", "coarse_group_size": 5,
+        "min_factor_count": 1, "max_removed": 100,
+    })
+    state = run_backward_path(config, tmp_path, AdditiveEvaluator(), 42, ["B", "C", "D", "E", "F", "A"])
+    assert state["current_factors"] == ["A", "D", "E", "F"]
+    assert state["removed_factors"] == ["B", "C"]
+    assert state["stop_reason"] == "no_coarse_group_improvement"
+    assert (tmp_path / "groups" / "backward_seed_42_coarse_round_001.json").is_file()
 
 
 def test_forward_path_adds_only_improving_group(tmp_path: Path) -> None:

@@ -9,13 +9,13 @@ import pandas as pd
 
 from .contracts import CandidateSpec, EvaluationResult
 from .feature_store import load_cache_manifest
-from .grouping import balanced_groups, groups_for_stage
+from .grouping import balanced_groups, fixed_order_groups, groups_for_stage
 from .metrics import is_improvement
 from .serialization import atomic_write_json, read_json
 from .state import update_lifecycle, utc_now
 
 
-SEARCH_STATE_SCHEMA_VERSION = 3
+SEARCH_STATE_SCHEMA_VERSION = 4
 
 
 class Evaluator(Protocol):
@@ -179,6 +179,121 @@ def _candidate_specs(
     return specs
 
 
+def _record_hierarchical_groups(
+    run_dir: Path, seed: int, outer_round: int, groups: list[tuple[str, ...]], current: list[str]
+) -> None:
+    path = run_dir / "groups" / f"backward_seed_{seed}_coarse_round_{outer_round:03d}.json"
+    if path.is_file():
+        existing = read_json(path)
+        if existing.get("groups") != [list(group) for group in groups]:
+            raise RuntimeError(f"Hierarchical grouping mismatch while resuming: {path}")
+        return
+    atomic_write_json(path, {
+        "phase": "backward", "mode": "hierarchical_fixed_order", "seed": seed,
+        "outer_round": outer_round, "current_factors": list(current),
+        "groups": [list(group) for group in groups],
+    })
+
+
+def run_hierarchical_backward_path(
+    config: dict[str, Any], run_dir: Path, evaluator: Evaluator, seed: int, initial_factors: list[str]
+) -> dict[str, Any]:
+    """Fixed-order coarse-five deletion with within-winning-group singleton refinement."""
+    selection, grouping = config["selection"], config["grouping"]
+    primary = str(selection["primary_metric"])
+    state_path, history_path, state = _load_or_initialize(
+        evaluator, run_dir, initial_factors, seed, "backward", primary
+    )
+    if state["status"] == "complete":
+        return state
+    factor_order = [str(name) for name in initial_factors]
+    if len(factor_order) != len(set(factor_order)):
+        raise ValueError("Initial hierarchical factor order contains duplicates")
+    existing_order = state.setdefault("factor_order", factor_order)
+    if existing_order != factor_order:
+        raise RuntimeError("Existing hierarchical search has a different frozen factor order")
+    state["backward_mode"] = "hierarchical_fixed_order"
+    state.setdefault("removed_factors", [])
+    state.setdefault("outer_round", 1)
+    state.setdefault("hierarchical_phase", "coarse")
+    state.setdefault("fine_accepted_count", 0)
+    group_size = int(grouping.get("coarse_group_size", 5))
+    min_factor_count = int(grouping.get("min_factor_count", 1))
+    max_removed = int(grouping.get("max_removed", 0))
+    candidate_workers = int(config.get("runtime", {}).get("candidate_workers", 1))
+
+    while True:
+        current = list(state["current_factors"])
+        if len(current) <= min_factor_count:
+            state.update({"status": "complete", "stop_reason": "min_factor_count", "completed_at": utc_now()})
+            _persist(state_path, history_path, state)
+            return state
+        if max_removed and len(state["removed_factors"]) >= max_removed:
+            state.update({"status": "complete", "stop_reason": "max_removed", "completed_at": utc_now()})
+            _persist(state_path, history_path, state)
+            return state
+
+        phase = str(state["hierarchical_phase"])
+        iteration = int(state["next_iteration"])
+        if phase == "coarse":
+            outer_round = int(state["outer_round"])
+            groups = fixed_order_groups(current, factor_order=factor_order, group_size=group_size)
+            _record_hierarchical_groups(run_dir, seed, outer_round, groups, current)
+            specs = _candidate_specs(set(current), groups, "backward", seed, f"coarse5_round_{outer_round}", iteration)
+            accepted, best = _evaluate_iteration(
+                evaluator, specs, state["baseline_metrics"], selection, state["history"], candidate_workers
+            )
+            state["next_iteration"] = iteration + 1
+            if not accepted or best is None:
+                state.update({"status": "complete", "stop_reason": "no_coarse_group_improvement", "completed_at": utc_now()})
+                _persist(state_path, history_path, state)
+                return state
+            coarse_removed = sorted(set(current).difference(best.factors))
+            state.update({
+                "hierarchical_phase": "fine",
+                "active_group": coarse_removed,
+                "coarse_winner": {
+                    "outer_round": outer_round, "candidate_id": best.candidate_id,
+                    "removed_as_group": coarse_removed, "metrics": best.metrics,
+                },
+                "fine_accepted_count": 0,
+            })
+            _persist(state_path, history_path, state)
+            continue
+
+        if phase != "fine":
+            raise RuntimeError(f"Unknown hierarchical phase: {phase}")
+        active_group = [name for name in state.get("active_group", []) if name in set(current)]
+        singleton_groups = [(name,) for name in active_group]
+        specs = _candidate_specs(set(current), singleton_groups, "backward", seed, f"fine_round_{state['outer_round']}", iteration)
+        accepted, best = _evaluate_iteration(
+            evaluator, specs, state["baseline_metrics"], selection, state["history"], candidate_workers
+        )
+        state["next_iteration"] = iteration + 1
+        if not accepted or best is None:
+            if int(state["fine_accepted_count"]) == 0:
+                state.update({
+                    "status": "complete",
+                    "stop_reason": "coarse_group_passed_but_no_individual_improvement",
+                    "completed_at": utc_now(),
+                })
+                _persist(state_path, history_path, state)
+                return state
+            state.update({
+                "hierarchical_phase": "coarse", "outer_round": int(state["outer_round"]) + 1,
+                "active_group": [], "fine_accepted_count": 0,
+            })
+            _persist(state_path, history_path, state)
+            continue
+        removed = sorted(set(current).difference(best.factors))
+        state["current_factors"] = list(best.factors)
+        state["baseline_candidate_id"] = best.candidate_id
+        state["baseline_metrics"] = best.metrics
+        state["removed_factors"] = [*state["removed_factors"], *removed]
+        state["fine_accepted_count"] = int(state["fine_accepted_count"]) + 1
+        _persist(state_path, history_path, state)
+
+
 def _evaluate_iteration(
     evaluator: Evaluator,
     specs: list[CandidateSpec],
@@ -220,6 +335,8 @@ def run_backward_path(
     seed: int,
     initial_factors: list[str],
 ) -> dict[str, Any]:
+    if str(config["grouping"].get("backward_mode", "staged")) == "hierarchical_fixed_order":
+        return run_hierarchical_backward_path(config, run_dir, evaluator, seed, initial_factors)
     selection, grouping = config["selection"], config["grouping"]
     primary = str(selection["primary_metric"])
     state_path, history_path, state = _load_or_initialize(

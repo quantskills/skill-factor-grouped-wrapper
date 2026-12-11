@@ -62,3 +62,17 @@ def groups_for_stage(factors: Iterable[str], stage: dict, seed: int, prefixes: I
     else:
         kwargs["group_size"] = int(stage["group_size"])
     return balanced_groups(factors, seed=seed, source_prefixes=prefixes, **kwargs)
+
+
+def fixed_order_groups(
+    factors: Iterable[str], *, factor_order: Iterable[str], group_size: int
+) -> list[tuple[str, ...]]:
+    """Partition the current factor set by one frozen external order, without shuffling."""
+    if group_size < 1:
+        raise ValueError("group_size must be positive")
+    current = set(str(name) for name in factors)
+    ordered = [str(name) for name in factor_order if str(name) in current]
+    unknown = current.difference(ordered)
+    if unknown:
+        raise ValueError(f"factor_order omits current factors: {sorted(unknown)[:10]}")
+    return [tuple(ordered[index : index + group_size]) for index in range(0, len(ordered), group_size)]

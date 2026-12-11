@@ -60,7 +60,12 @@ class FeatureBank:
 
     def select_features(self, requested: Iterable[str] | None) -> list[str]:
         available = self.feature_names
-        selected = available if requested is None else sorted(set(str(name) for name in requested))
+        if requested is None:
+            selected = available
+        else:
+            selected = [str(name) for name in requested]
+            if len(selected) != len(set(selected)):
+                raise ValueError("Requested factor order contains duplicates")
         missing = sorted(set(selected).difference(available))
         if missing:
             raise ValueError(f"Feature bank does not contain requested factors: {missing[:20]}")
@@ -209,7 +214,11 @@ def prepare_development_cache(config: dict[str, Any]) -> Path:
             inspected["external_bank"], external, destination / "development" / "external",
             split["train_start"], split["valid_end"], preprocess,
         )
-    prices = load_trade_price_matrix(config["data"]["market_data_root"])
+    prices = load_trade_price_matrix(
+        config["data"]["market_data_root"],
+        price_field=str(config["label"].get("price_field", "trade_price")),
+        label_market_path=config["data"].get("label_market_path"),
+    )
     target = build_forward_target(prices, int(config["label"]["execution_lag"]), int(config["label"]["horizon"]))
     target_files = _write_target_years(
         target, destination / "development" / "target", split["train_start"], split["valid_end"],
@@ -225,6 +234,8 @@ def prepare_development_cache(config: dict[str, Any]) -> Path:
             "external": source_descriptor(config["data"]["external_factor_bank"])
             if config["data"].get("external_factor_bank") else None,
             "market_data_root": str(Path(config["data"]["market_data_root"]).resolve()),
+            "label_market_path": source_descriptor(config["data"]["label_market_path"])
+            if config["data"].get("label_market_path") else None,
         },
         "initial_factors": initial,
         "external_factors": external,
@@ -262,7 +273,11 @@ def prepare_oos_cache(config: dict[str, Any], frozen_factors: Iterable[str]) -> 
         inspected["external_bank"], external, destination / "oos" / "external",
         split["oos_start"], split["oos_end"], preprocess,
     ) if external and inspected["external_bank"] is not None else {}
-    prices = load_trade_price_matrix(config["data"]["market_data_root"])
+    prices = load_trade_price_matrix(
+        config["data"]["market_data_root"],
+        price_field=str(config["label"].get("price_field", "trade_price")),
+        label_market_path=config["data"].get("label_market_path"),
+    )
     target = build_forward_target(prices, int(config["label"]["execution_lag"]), int(config["label"]["horizon"]))
     target_files = _write_target_years(
         target, destination / "oos" / "target", split["oos_start"], split["oos_end"],

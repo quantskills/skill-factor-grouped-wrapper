@@ -18,6 +18,12 @@ Default stages:
 
 Start with all eligible seed factors. At each iteration evaluate `current - group` for every non-empty active group. Accept only the highest-ranked candidate when `candidate[primary_metric] - baseline[primary_metric] >= min_delta`. Continue within a stage after acceptance. Move to the next finer stage when no group improves. Stop when the final stage has no accepted removal.
 
+## Fixed-order hierarchical backward elimination
+
+Set `grouping.backward_mode: hierarchical_fixed_order` to partition the current frozen factor order into contiguous groups of `coarse_group_size` (five for the 319-factor configuration). Each outer round evaluates every `current - group` candidate on the development validation period. A winning group is only a screening result: it is not automatically deleted.
+
+The next inner phase evaluates `current - {factor}` for every member of that winning group. It accepts the best singleton only when it improves the validation metric by `min_delta`, then repeats over the remaining members. After at least one singleton has been accepted, the outer groups are rebuilt from the remaining factors. If no coarse group improves, the path stops. If a coarse group improves but none of its singletons is acceptable, the path stops without deleting the group. `min_factor_count` and `max_removed` are additional stopping bounds. Every group, candidate, and accepted deletion is persisted for resume and audit.
+
 ## Forward inclusion
 
 When a Backward result exists, use its best completed path as the single pool A selection; otherwise use original A. Start every Forward seed from this same factor tuple and vary only the grouping of the optional external pool B. At each iteration evaluate `current + group`, accept the best improving group, and remove it from the remaining external groups. Stop when no group passes the same acceptance rule. Omit this phase when no external bank is configured.

@@ -33,8 +33,22 @@ def normalize_tickers(values: pd.Series | pd.Index, source: str = "ticker") -> p
     return numeric.astype("int64")
 
 
-def load_trade_price_matrix(market_root: str | Path) -> pd.DataFrame:
-    path = Path(market_root) / "trade_price.parquet"
+def load_trade_price_matrix(
+    market_root: str | Path,
+    *,
+    price_field: str = "trade_price",
+    label_market_path: str | Path | None = None,
+) -> pd.DataFrame:
+    """Load a matrix price source or pivot a long-form PIT market panel."""
+    if label_market_path is not None:
+        frame = pd.read_parquet(Path(label_market_path), columns=["date", "ticker", price_field])
+        frame["date"] = normalize_dates(frame["date"])
+        frame["ticker"] = normalize_tickers(frame["ticker"], "label market ticker").to_numpy()
+        frame[price_field] = pd.to_numeric(frame[price_field], errors="coerce")
+        if frame.duplicated(["date", "ticker"]).any():
+            raise ValueError("Long-form label market panel has duplicate (date,ticker) keys")
+        return frame.pivot(index="date", columns="ticker", values=price_field).sort_index().replace([np.inf, -np.inf], np.nan)
+    path = Path(market_root) / f"{price_field}.parquet"
     frame = pd.read_parquet(path)
     for date_column in ("date", "tradeDate", "datetime"):
         if date_column in frame.columns:
@@ -56,8 +70,8 @@ def build_forward_target(
     execution_lag: int = 1,
     horizon: int = 1,
 ) -> pd.DataFrame:
-    if execution_lag != 1 or horizon != 1:
-        raise ValueError("Version 1 supports execution_lag=1 and horizon=1 only")
+    if execution_lag != 1 or horizon < 1:
+        raise ValueError("execution_lag must be one and horizon must be positive")
     execution = trade_price.shift(-execution_lag)
     exit_price = trade_price.shift(-(execution_lag + horizon))
     target = exit_price.div(execution).sub(1.0).replace([np.inf, -np.inf], np.nan)

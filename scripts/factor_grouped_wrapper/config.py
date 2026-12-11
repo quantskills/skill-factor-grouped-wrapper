@@ -11,7 +11,7 @@ from .serialization import fingerprint, source_descriptor
 
 
 PATH_KEYS = {
-    "factor_bank", "external_factor_bank", "market_data_root", "skill_root", "output_root", "cache_root"
+    "factor_bank", "external_factor_bank", "market_data_root", "label_market_path", "skill_root", "output_root", "cache_root"
 }
 REQUIRED_MARKET_FILES = (
     "calendar.parquet", "name_dict.parquet", "adjfactor.parquet", "pre_close.parquet",
@@ -60,6 +60,8 @@ def cache_fingerprint(config: dict[str, Any]) -> str:
     data = config["data"]
     payload: dict[str, Any] = {
         "factor_bank": source_descriptor(data["factor_bank"]),
+        "label_market_path": source_descriptor(data["label_market_path"])
+        if data.get("label_market_path") else None,
         "split": config["split"],
         "label": config["label"],
         "preprocess": config["preprocess"],
@@ -94,8 +96,8 @@ def validate_config(config: dict[str, Any], check_paths: bool = True) -> None:
         raise ValueError("Expected non-overlapping Train < Validation < OOS date ranges")
 
     label = config["label"]
-    if int(label.get("execution_lag", -1)) != 1 or int(label.get("horizon", -1)) != 1:
-        raise ValueError("Version 1 requires label.execution_lag=1 and label.horizon=1")
+    if int(label.get("execution_lag", -1)) != 1 or int(label.get("horizon", -1)) < 1:
+        raise ValueError("label.execution_lag must be one and label.horizon must be positive")
 
     preprocess = config["preprocess"]
     coverage = float(preprocess["min_factor_coverage"])
@@ -132,6 +134,16 @@ def validate_config(config: dict[str, Any], check_paths: bool = True) -> None:
         size_keys = [key for key in ("target_group_count", "group_size") if stage.get(key) is not None]
         if len(size_keys) != 1 or int(stage[size_keys[0]]) < 1:
             raise ValueError(f"Stage must set one positive grouping size: {stage}")
+    backward_mode = str(config["grouping"].get("backward_mode", "staged"))
+    if backward_mode not in {"staged", "hierarchical_fixed_order"}:
+        raise ValueError("grouping.backward_mode must be staged or hierarchical_fixed_order")
+    if backward_mode == "hierarchical_fixed_order":
+        if int(config["grouping"].get("coarse_group_size", 5)) < 1:
+            raise ValueError("grouping.coarse_group_size must be positive")
+        if int(config["grouping"].get("min_factor_count", 1)) < 1:
+            raise ValueError("grouping.min_factor_count must be positive")
+        if int(config["grouping"].get("max_removed", 0)) < 0:
+            raise ValueError("grouping.max_removed must be non-negative")
 
     selection = config["selection"]
     if float(selection.get("min_delta", 0.0)) < 0:
@@ -158,6 +170,9 @@ def validate_config(config: dict[str, Any], check_paths: bool = True) -> None:
         raise FileNotFoundError(f"Factor bank does not exist: {factor_bank}")
     if not market_root.is_dir():
         raise FileNotFoundError(f"Market data root does not exist: {market_root}")
+    label_market_path = config["data"].get("label_market_path")
+    if label_market_path and not Path(label_market_path).is_file():
+        raise FileNotFoundError(f"Label market panel does not exist: {label_market_path}")
     missing_market = [name for name in REQUIRED_MARKET_FILES if not (market_root / name).is_file()]
     benchmark = str(overrides.get("benchmark", "benchmark"))
     if not (market_root / "Benchmark" / f"{benchmark}.parquet").is_file():

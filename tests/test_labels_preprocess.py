@@ -19,6 +19,14 @@ def test_target_alignment_uses_t_plus_one_to_t_plus_two() -> None:
     assert long["ticker"].dtype == np.dtype("int64")
 
 
+def test_target_alignment_supports_horizon_five() -> None:
+    dates = pd.date_range("2022-01-03", periods=9, freq="B")
+    prices = pd.DataFrame({1: [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0]}, index=dates)
+    target = build_forward_target(prices, execution_lag=1, horizon=5)
+    assert target.loc[dates[0], 1] == 16.0 / 11.0 - 1.0
+    assert np.isnan(target.loc[dates[3], 1])
+
+
 def test_cross_sectional_preprocess_is_date_local_and_float32() -> None:
     frame = pd.DataFrame(
         {

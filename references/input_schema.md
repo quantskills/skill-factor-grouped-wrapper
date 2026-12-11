@@ -54,13 +54,16 @@ Version 1 accepts only `model.type=lgbm`. `model.n_jobs` must be positive. `mode
 | `grouping.seeds` | list[int] | Unique, non-empty deterministic search seeds. Independent paths may run concurrently through `runtime.seed_workers`; each path remains deterministic. |
 | `grouping.source_prefixes` | list[str] | Optional exact column prefixes used to spread sources across groups. Unmatched factors share `__other__`. |
 | `grouping.backward_stages` | list[mapping] | Each stage needs a unique `name` and exactly one positive `target_group_count` or `group_size`. |
+| `grouping.backward_mode` | string | `staged` (default) or `hierarchical_fixed_order`. |
+| `grouping.coarse_group_size` | integer | Fixed group size used by hierarchical backward mode. |
+| `grouping.min_factor_count` / `max_removed` | integer | Hierarchical deletion stopping bounds. |
 | `enter_when_factor_count_at_most` | int, optional | Skip a stage when the current factor count is above this threshold. |
 | `grouping.forward_group_size` | int | Maximum target size used to form balanced pool B groups. |
 | `selection.primary_metric` | string | One of `mean_ic`, `icir`, `mean_rank_ic`, `rank_icir`, or `sharpe`. `sharpe` invokes validation FactorBacktest for every candidate. |
 | `selection.min_delta` | float | Non-negative minimum primary-metric improvement required for acceptance. |
 | `selection.forward_enabled` | bool | Enables Forward; also requires a non-empty eligible pool B. |
 
-`source_prefixes` must match actual column names. For columns such as `alpha191_001`, use `alpha191_`, not `alpha191__`.
+`source_prefixes` must match actual column names. For columns such as `alpha191_001`, use `alpha191_`, not `alpha191__`. Hierarchical fixed-order mode ignores source-prefix balancing and uses the explicit `data.initial_factors` order.
 
 ### Backtest and runtime
 
@@ -107,10 +110,10 @@ Ticker columns in matrix Parquets must convert to non-negative integers. The wra
 For a signal observed on trading date `t`, the supported target is:
 
 ```text
-target[t] = trade_price[t + 2] / trade_price[t + 1] - 1
+target[t] = price[t + execution_lag + horizon] / price[t + execution_lag] - 1
 ```
 
-This matches `execution_lag=1`, `horizon=1`, and the default next-day execution convention.
+`execution_lag` is fixed at one; `horizon` may be any positive trading-day count. Set `label.price_field` to a price matrix field, or provide `data.label_market_path` with a long-form `date/ticker/<price_field>` panel such as `open_15m_twap`.
 
 ## Preprocessing and Cache
 
